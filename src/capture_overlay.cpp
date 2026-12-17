@@ -90,7 +90,7 @@ void burn(std::vector<guchar>& pixels, int width, int height, const std::vector<
     };
     for (const CaptureMark& mark : marks) {
         if (mark.points.empty() || captureMarkBrush(mark.tool)) continue;  // already in the pixels
-        const theme::Color c = captureMarkColors[std::clamp(mark.color, 0, 4)];
+        const theme::Color c = captureMarkColors[std::clamp(mark.color, 0, captureMarkColorCount - 1)];
         const double w = static_cast<double>(captureMarkWidth(mark.tool, mark.size) * scale);
         const auto a = at(mark.points.front());
         const auto z = at(mark.points.back());
@@ -879,7 +879,7 @@ void CaptureOverlay::activate(const Control& clicked) {
             break;
         case ControlKind::MarkSize: chooseSize(std::atoi(clicked.id.c_str())); break;
         case ControlKind::MarkColor:
-            markColor_ = std::clamp(std::atoi(clicked.id.c_str()), 0, 4);
+            markColor_ = std::clamp(std::atoi(clicked.id.c_str()), 0, captureMarkColorCount - 1);
             requestRedraw();
             break;
         case ControlKind::MarkUndo: undoMark(); break;

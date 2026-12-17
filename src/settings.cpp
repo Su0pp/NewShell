@@ -68,6 +68,7 @@ Settings::Settings(std::string file) {
         {"gameModeNotifications", "Game mode: hold notifications", "1: while game mode is on, notifications go to the list without a pop-up (critical ones still show); when it ends a card says how many came in. 0: notifications pop up as usual", 1, 0, 1, 1, ""},
         {"weather", "Weather", "1: the weather where your location is (see :location) in the calendar popup and on the lock screen, from Open-Meteo, asked every 20 minutes. 0: off, nothing is fetched", 1, 0, 1, 1, ""},
         {"weatherUnit", "Weather: temperature unit", "How temperatures are shown", 0, 0, 1, 1, "", {"Celsius", "Fahrenheit"}},
+        {"emojiType", "Emoji: type into the window", "1: an emoji or symbol picked on :emoji is also typed into the window you were in (needs wtype). 0: it is only copied", 1, 0, 1, 1, ""},
         {"emojiSkinTone", "Emoji: skin tone", "The skin tone of people and hands picked on the :emoji page", 0, 0, 5, 1, "", {"Default (yellow)", "Light", "Medium-light", "Medium", "Medium-dark", "Dark"}},
         {"overviewCardWidth", "Overview: window size", "Width of a window in the overview, as a percentage of the screen width", 22, 12, 40, 1, "%"},
     };

@@ -65,6 +65,7 @@ public:
     double themeColourfulness() const { return value("themeChroma") / 100.0; }
     bool weather() const { return value("weather") != 0; }
     bool fahrenheit() const { return value("weatherUnit") != 0; }
+    bool emojiType() const { return value("emojiType") != 0; }
     int emojiSkinTone() const { return static_cast<int>(value("emojiSkinTone")); }
     bool gameModeNotifications() const { return value("gameModeNotifications") != 0; }
     bool gameModeAuto() const { return value("gameModeAuto") != 0; }

@@ -418,8 +418,9 @@ struct CaptureMark {
 };
 inline constexpr int captureMarkTools = 6;
 inline constexpr int captureMarkSizes = 4;
-inline constexpr theme::Color captureMarkColors[5] = {
-    theme::hex(0xf7768e), theme::hex(0xe0af68), theme::hex(0x9ece6a), theme::hex(0x7aa2f7), theme::hex(0xffffff)};
+inline constexpr int captureMarkColorCount = 6;
+inline constexpr theme::Color captureMarkColors[captureMarkColorCount] = {
+    theme::hex(0xf7768e), theme::hex(0xe0af68), theme::hex(0x9ece6a), theme::hex(0x7aa2f7), theme::hex(0xffffff), theme::hex(0x000000)};
 // The brushes change the picture under them instead of drawing on it.
 constexpr bool captureMarkBrush(int tool) { return tool == CaptureMark::Blur || tool == CaptureMark::Pixelate; }
 // A highlight is a filled box: it has no width to choose.

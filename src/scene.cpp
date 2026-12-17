@@ -4134,7 +4134,7 @@ Scene layoutCapture(float width, float height, const CaptureState& state, const 
         };
         for (const CaptureMark& mark : state.marks) {
             if (mark.points.empty() || captureMarkBrush(mark.tool)) continue;  // brushes change the picture itself
-            const theme::Color color = faded(captureMarkColors[std::clamp(mark.color, 0, 4)], alpha);
+            const theme::Color color = faded(captureMarkColors[std::clamp(mark.color, 0, captureMarkColorCount - 1)], alpha);
             const float w = captureMarkWidth(mark.tool, mark.size);
             const auto first = mark.points.front();
             const auto last = mark.points.back();
@@ -4167,7 +4167,7 @@ Scene layoutCapture(float width, float height, const CaptureState& state, const 
                 case CaptureMark::Highlight: {
                     const float x0 = std::min(first.first, last.first), x1 = std::max(first.first, last.first);
                     const float y0 = std::min(first.second, last.second), y1 = std::max(first.second, last.second);
-                    b.shapeOnScreen({x0, y0, x1 - x0, y1 - y0}, 0.0f, faded(captureMarkColors[std::clamp(mark.color, 0, 4)], 0.38f * alpha));
+                    b.shapeOnScreen({x0, y0, x1 - x0, y1 - y0}, 0.0f, faded(captureMarkColors[std::clamp(mark.color, 0, captureMarkColorCount - 1)], 0.38f * alpha));
                     break;
                 }
                 default: break;
@@ -4186,7 +4186,7 @@ Scene layoutCapture(float width, float height, const CaptureState& state, const 
                 }
                 b.shapeOnScreen({state.brushX - w / 2, state.brushY - w / 2, w, w}, w / 2, faded(theme::Color{1, 1, 1, 1}, 0.12f * alpha));
             } else {
-                dot(state.brushX, state.brushY, w / 2, faded(captureMarkColors[std::clamp(state.markColor, 0, 4)], 0.55f * alpha));
+                dot(state.brushX, state.brushY, w / 2, faded(captureMarkColors[std::clamp(state.markColor, 0, captureMarkColorCount - 1)], 0.55f * alpha));
             }
         }
     }
@@ -4241,7 +4241,7 @@ Scene layoutCapture(float width, float height, const CaptureState& state, const 
     if (state.markUp && !state.record && !state.recentsOpen) {
         constexpr float pad = 8, button = 40, gap = 4, swatch = 30, sizeCell = 30;
         const float panelW = pad + captureMarkTools * (button + gap) + 13 + captureMarkSizes * (sizeCell + gap) + 13 +
-                             5 * (swatch + gap) + 13 + 2 * button + gap + pad;
+                             captureMarkColorCount * (swatch + gap) + 13 + 2 * button + gap + pad;
         const Rect panel{std::round((width - panelW) / 2), bar.bar.y - 10 - (button + 2 * pad), panelW, button + 2 * pad};
         b.shapeOnScreen({panel.x - 1, panel.y - 1, panel.width + 2, panel.height + 2}, theme::shapeXl + 1,
                         faded(theme::outlineVariant, alpha));
@@ -4281,12 +4281,16 @@ Scene layoutCapture(float width, float height, const CaptureState& state, const 
         separator();
         // The brushes take no colour.
         const float swatchAlpha = captureMarkBrush(state.markTool) ? 0.35f : 1.0f;
-        for (int i = 0; i < 5; ++i) {
+        for (int i = 0; i < captureMarkColorCount; ++i) {
             const bool on = state.markColor == i;
             const Rect r{x, top + (button - swatch) / 2, swatch, swatch};
             b.buttonOnScreen({ControlKind::MarkColor, std::to_string(i)}, r, swatch / 2,
                              faded(on ? theme::onSurface : theme::Color{0, 0, 0, 0}, swatchAlpha * alpha), theme::onSurface);
-            b.shapeOnScreen({r.x + 4, r.y + 4, swatch - 8, swatch - 8}, (swatch - 8) / 2, faded(captureMarkColors[i], swatchAlpha * alpha));
+            // A dark colour gets a thin light edge, or it disappears into the panel.
+            const theme::Color c = captureMarkColors[i];
+            if (c.r + c.g + c.b < 0.3f)
+                b.shapeOnScreen({r.x + 3, r.y + 3, swatch - 6, swatch - 6}, (swatch - 6) / 2, faded(theme::outline, swatchAlpha * alpha));
+            b.shapeOnScreen({r.x + 4, r.y + 4, swatch - 8, swatch - 8}, (swatch - 8) / 2, faded(c, swatchAlpha * alpha));
             x += swatch + gap;
         }
         separator();

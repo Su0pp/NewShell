@@ -1227,6 +1227,10 @@ void Launcher::launch(int index) {
         case Row::Do::Emoji:
             prefs_.recordEmoji(row.text);
             launchCommand({"wl-copy", "--", row.view.glyph});  // in the chosen skin tone
+            // And typed into the window that had the focus, once the launcher has given it back
+            // (wtype, through the virtual keyboard protocol). Without wtype it is only copied.
+            if (Settings::get().emojiType())
+                launchCommand({"sh", "-c", "sleep 0.25; command -v wtype >/dev/null 2>&1 && exec wtype -- \"$1\"", "sh", row.view.glyph});
             break;
         case Row::Do::Web: launchCommand({"xdg-open", std::string(searchUrl) + urlEncoded(row.text)}); break;
         case Row::Do::Window:

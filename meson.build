@@ -1,5 +1,5 @@
 project('NewShell', ['cpp', 'c'],
-  version: '0.49.0',
+  version: '0.50.0',
   license: 'GPL-3.0-or-later',
   license_files: ['LICENSE'],
   meson_version: '>=1.1',

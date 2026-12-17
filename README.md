@@ -55,7 +55,8 @@ picker, a screenshot tool and a handful of small helpers.
 - Apps from `.desktop` files, ranked by use, with favourites and hidden apps.
 - Calculator and unit converter, open windows, quick actions and web search.
 - An emoji and symbol picker: search by name or keyword, recent picks first, a skin tone setting, and
-  arrows, maths, currency, Greek letters and other symbols alongside the emoji.
+  arrows, maths, currency, Greek letters and other symbols alongside the emoji. A pick is copied and typed
+  into the window you were in.
 - Pages: clipboard history (text and pictures), word tools (anagrams, fill-in-the-blanks, reverse),
   `:settings`, `:location`, `:backup` and more (`:help` lists them).
 
@@ -75,7 +76,8 @@ picker, a screenshot tool and a handful of small helpers.
 
 **Screenshots and recording**
 - Region, window or screen from a frozen frame, with a delay, copy and save, recent captures, marking up
-  (pen, arrow, box, highlight, and blur and pixelate brushes for hiding things, each in four widths) and
+  (pen, arrow, box, highlight, and blur and pixelate brushes for hiding things, each in four widths, in six
+  colours including black) and
   text recognition (tesseract).
 - Screen recording through wf-recorder, wl-screenrec or gpu-screen-recorder, with system sound and mic.
 
@@ -129,6 +131,7 @@ Everything here is optional; a feature whose program is missing is hidden or say
 | `cava` | the visualizer |
 | `wl-clipboard` | clipboard history, copying results and screenshots |
 | `xdg-utils` | web search from the launcher |
+| `wtype` | typing a picked emoji into the window (without it, the emoji is only copied) |
 | `brightnessctl` | the brightness slider |
 | `hyprpaper` (Hyprland) or `swaybg` (niri) | still wallpapers |
 | `mpvpaper`, `awww` (or `swww`), `ffmpeg` | video and GIF wallpapers, and their thumbnails |
