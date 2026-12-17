@@ -1,0 +1,78 @@
+project('NewShell', ['cpp', 'c'],
+  version: '0.49.0',
+  license: 'GPL-3.0-or-later',
+  license_files: ['LICENSE'],
+  meson_version: '>=1.1',
+  default_options: ['cpp_std=c++20', 'warning_level=2', 'buildtype=debugoptimized'])
+
+add_project_arguments('-DNEWSHELL_VERSION="' + meson.project_version() + '"', language: 'cpp')
+
+wayland_client = dependency('wayland-client', version: '>=1.22')
+wayland_egl = dependency('wayland-egl')
+egl = dependency('egl')
+gles = dependency('glesv2')
+pangocairo = dependency('pangocairo')
+json = dependency('nlohmann_json')
+systemd = dependency('libsystemd')  # for sd-bus
+curl = dependency('libcurl', version: '>=7.85')
+pixbuf = dependency('gdk-pixbuf-2.0')
+threads = dependency('threads')
+gbm = dependency('gbm')  # GPU buffers for window pictures
+drm = dependency('libdrm')  # finding the render node of the compositor's GPU
+xkbcommon = dependency('xkbcommon')  # typing into the control centre's password field
+cc = meson.get_compiler('c')
+pam_dep = cc.find_library('pam')  # checking the password on the lock screen
+pulse = dependency('libpulse', version: '>=15')  # volume; PipeWire speaks it too
+protocols_dir = dependency('wayland-protocols', version: '>=1.32').get_variable('pkgdatadir')
+scanner = find_program('wayland-scanner')
+
+# Turn each protocol XML into a C header and the matching glue code.
+protocol_xml = {
+  'xdg-shell': protocols_dir / 'stable/xdg-shell/xdg-shell.xml',
+  'viewporter': protocols_dir / 'stable/viewporter/viewporter.xml',
+  'fractional-scale-v1': protocols_dir / 'staging/fractional-scale/fractional-scale-v1.xml',
+  'cursor-shape-v1': protocols_dir / 'staging/cursor-shape/cursor-shape-v1.xml',
+  # cursor-shape references tablet tools, so their definitions are needed too.
+  'tablet-unstable-v2': protocols_dir / 'unstable/tablet/tablet-unstable-v2.xml',
+  # layer-shell references xdg_popup, which is why xdg-shell is listed too.
+  'wlr-layer-shell-unstable-v1': meson.project_source_root() / 'protocols/wlr-layer-shell-unstable-v1.xml',
+  # Hyprland's way to hear about clicks outside a popup.
+  'hyprland-focus-grab-v1': meson.project_source_root() / 'protocols/hyprland-focus-grab-v1.xml',
+  # The lock screen.
+  'ext-session-lock-v1': meson.project_source_root() / 'protocols/ext-session-lock-v1.xml',
+  # The overview: a picture of each window, and of the screen behind it. The export's newer
+  # request names a foreign-toplevel handle, so that protocol's definitions are needed too.
+  'hyprland-toplevel-export-v1': meson.project_source_root() / 'protocols/hyprland-toplevel-export-v1.xml',
+  'wlr-foreign-toplevel-management-unstable-v1': meson.project_source_root() / 'protocols/wlr-foreign-toplevel-management-unstable-v1.xml',
+  'wlr-screencopy-unstable-v1': meson.project_source_root() / 'protocols/wlr-screencopy-unstable-v1.xml',
+  # GPU buffers for the window pictures, so a frame never goes through the CPU.
+  'linux-dmabuf-unstable-v1': meson.project_source_root() / 'protocols/linux-dmabuf-unstable-v1.xml',
+}
+
+protocol_sources = []
+foreach name, xml : protocol_xml
+  protocol_sources += custom_target(name + '-header',
+    input: xml,
+    output: name + '-client-protocol.h',
+    command: [scanner, 'client-header', '@INPUT@', '@OUTPUT@'])
+  protocol_sources += custom_target(name + '-code',
+    input: xml,
+    output: name + '-protocol.c',
+    command: [scanner, 'private-code', '@INPUT@', '@OUTPUT@'])
+endforeach
+
+executable('NewShell',
+  ['src/main.cpp', 'src/control.cpp', 'src/app.cpp', 'src/bar.cpp', 'src/egl.cpp',
+   'src/renderer.cpp', 'src/scene.cpp', 'src/text.cpp', 'src/clock.cpp',
+   'src/spring.cpp', 'src/ui.cpp', 'src/input.cpp', 'src/hyprland.cpp',
+   'src/media.cpp', 'src/art.cpp', 'src/calendar.cpp', 'src/cava.cpp', 'src/clipboard.cpp', 'src/words.cpp', 'src/weather.cpp', 'src/emoji.cpp', 'src/wm.cpp', 'src/niri.cpp', 'src/settings.cpp', 'src/audio.cpp',
+   'src/icons.cpp', 'src/tray.cpp', 'src/bluetooth.cpp', 'src/wifi.cpp',
+  'src/lyrics.cpp', 'src/system.cpp', 'src/power.cpp', 'src/sysmon.cpp', 'src/animated.cpp', 'src/backup.cpp', 'src/palette.cpp', 'src/panel.cpp', 'src/notifications.cpp', 'src/toast.cpp', 'src/songcard.cpp', 'src/wallpapers.cpp', 'src/switcher.cpp',
+   'src/auth.cpp', 'src/calc.cpp', 'src/desktop.cpp', 'src/launcher.cpp', 'src/backdrop.cpp', 'src/logind.cpp', 'src/lock.cpp', 'src/catcher.cpp', 'src/osd.cpp', 'src/watch.cpp', 'src/sun.cpp', 'src/capture.cpp', 'src/dmabuf.cpp', 'src/capture_overlay.cpp', 'src/recorder.cpp', 'src/overview.cpp'],
+  protocol_sources,
+  dependencies: [wayland_client, wayland_egl, egl, gles, pangocairo, json, systemd, curl, pixbuf,
+                 threads, pulse, xkbcommon, pam_dep, gbm, drm],
+  install: true)
+
+# shell-new was its name before: the old name keeps working in existing configs.
+install_symlink('shell-new', install_dir: get_option('bindir'), pointing_to: 'NewShell')

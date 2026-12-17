@@ -1,0 +1,5 @@
+build/
+b/
+*.tar.gz
+.cache/
+compile_commands.json
