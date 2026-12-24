@@ -14,6 +14,8 @@
 #include "audio.hpp"
 #include "bluetooth.hpp"
 #include "wifi.hpp"
+#include "links.hpp"
+#include "drives.hpp"
 #include "cava.hpp"
 #include "lyrics.hpp"
 #include "media.hpp"
@@ -87,6 +89,13 @@ struct WeatherView {
     float coldest = 0, warmest = 0;
 };
 
+class Renderer;
+// How many rows a line wraps to, small and large (when it is sung), and its romanized one likewise
+// (0 when it has none or they are switched off).
+struct LyricRows {
+    int small = 1, large = 1, romanSmall = 0, romanLarge = 0;
+};
+
 struct BarState {
     std::string time;
     std::string weekday;
@@ -107,20 +116,27 @@ struct BarState {
     const TrayMenu* menu = nullptr;  // of the tray item whose menu popup shows
     // The player popup's lyrics, and how many rows each line wraps to at its two sizes.
     LyricList lyrics;
-    std::shared_ptr<const std::vector<std::array<int, 2>>> lyricRows;
+    std::shared_ptr<const std::vector<LyricRows>> lyricRows;
     bool lyricsInBar = false;  // the pill shows the line being sung instead of the title
     std::string pillLyric;     // what of the line fits the pill now
     std::size_t pillLit = 0;   // how much of that is sung (word timing)
     std::shared_ptr<const Image> blurred;  // the cover, blurred, for the player popup's background
     std::optional<CoverTint> tint;
+    bool lyricsBig = false;    // the popup's bigger layout, for a wide monitor
     bool lyricsRoom = false;   // ... or could: the pill keeps room for one
     float titleWidth = 0;      // how wide the title or lyric shown in the pill is
 };
 
 // How the popup sets its lyrics: text styles for a line that is not sung and one that is,
 // and the width they wrap to. The bar measures with these.
-constexpr float lyricWidth = 300;
+// The player popup is bigger with lyrics on a monitor that has the room.
+constexpr float lyricRoomyBar = 1600;
+constexpr float lyricWidth(bool big) { return big ? 360 : 300; }
 TextStyle lyricStyle(bool current);
+// The same line in Latin letters, under it.
+TextStyle lyricRomanStyle(bool current);
+std::shared_ptr<const std::vector<LyricRows>> measureLyrics(const Renderer& measure, const LyricLines& lines, float width, bool lock,
+                                                             bool romanized);
 // The title in the bar's player pill.
 TextStyle pillTitleStyle();
 // The launcher's search text.
@@ -215,7 +231,14 @@ struct HubState {
     int bluetoothScroll = 0;  // devices scrolled past on the Bluetooth page
     std::string bluetoothTyped;  // what has been typed for a pairing code
     WifiState wifi;
-    int wifiScroll = 0;  // networks scrolled past on the Wi-Fi page
+    LinksState links;     // cables and VPNs, listed above the networks
+    struct DriveRow {
+        Drives::Volume volume;
+        std::string detail;  // "12 GB free of 64 GB"
+        bool last = true;    // the drive's last volume: it carries the eject button
+    };
+    std::vector<DriveRow> drives;
+    int wifiScroll = 0;  // rows scrolled past on the Wi-Fi page
     bool wifiPage = false;  // which page the sliding one is: Wi-Fi, or else Bluetooth
     WifiPrompt prompt;
     bool night = false;
@@ -469,6 +492,7 @@ struct LauncherRow {
     std::string section;   // a heading above the row ("Favorites"), usually empty
     std::string title, subtitle;
     std::string glyph;     // in the icon font, for rows that have no picture of their own
+    std::optional<theme::Color> swatch;  // the tile is this colour
     std::shared_ptr<const Image> icon;  // the app's icon; nullptr shows a letter tile instead
     bool favorite = false;
     bool cover = false;    // the picture fills its tile instead of sitting in it (a copied image)
@@ -560,7 +584,7 @@ struct LockState {
     std::optional<CoverTint> tint;
     // Timed lyrics under the player, when there are some to show and they are switched on.
     LyricList lyrics;
-    std::shared_ptr<const std::vector<std::array<int, 2>>> lyricRows;  // lines each lyric takes, small and large
+    std::shared_ptr<const std::vector<LyricRows>> lyricRows;  // lines each lyric takes, small and large
     bool lyricsOn = false;
     std::vector<LockNote> notes;  // newest first
     WeatherView weather;  // top left
@@ -568,6 +592,31 @@ struct LockState {
 
 // Lays out the lock screen for a monitor of the given size.
 Scene layoutLock(float width, float height, const LockState& state, const Interaction& ui);
+
+// The password prompt: a card in the middle of a dimmed screen.
+struct PromptState {
+    float present = 0, shake = 0;
+    std::string message, command, action, user, prompt, error, info;
+    std::string text;  // what was typed, when it is shown
+    std::shared_ptr<const Image> icon;
+    int messageLines = 1, commandLines = 1, typed = 0;
+    bool canSwitch = false, canReveal = true, revealed = false, checking = false, stopped = false, capsLock = false;
+};
+inline constexpr float promptWidth = 440;
+inline constexpr float promptTextWidth = promptWidth - 48;
+TextStyle promptMessageStyle();
+TextStyle promptCommandStyle();
+Scene layoutPrompt(float width, float height, const PromptState& state, const Interaction& ui);
+
+// The colour picker's magnifier beside the pointer.
+struct PickerState {
+    bool shown = false;
+    float x = 0, y = 0;
+    int across = 11;                    // pixels in a row of it
+    std::vector<theme::Color> pixels;   // row by row
+    std::string code;                   // the middle one, as it will be copied
+};
+Scene layoutPicker(float width, float height, const PickerState& state, const Interaction& ui);
 
 // Lays out the song card for a surface of the given size.
 Scene layoutSong(float width, float height, const SongState& state, const Interaction& ui);
@@ -582,6 +631,7 @@ struct OsdState {
     bool muted = false;
     bool on = true;  // a card for something that is on (accent) or off
     float cardWidth = 170;
+    std::optional<theme::Color> swatch;  // the card's tile is this colour
     std::string glyph, title, subtitle, percent;
 };
 constexpr float osdSurfaceWidth = 460;

@@ -14,12 +14,14 @@ struct LyricView {
     bool loaded = false;        // timed lyrics for this song exist: the card makes room for them
     std::string text;           // the line being sung; empty before the first line
     std::size_t litBytes = 0;   // how much of it, from the start, is already sung (word timing)
+    std::size_t romanLitBytes = 0;  // likewise of its romanized line, 0 when that has no timings
     bool wordLit = false;       // the lyrics carry word timings, so litBytes means something
 };
 
 // All the lines of a song's lyrics, unchanged until other lyrics are loaded.
 struct LyricLines {
     std::vector<std::string> text;  // as shown: for word-timed lines the words joined
+    std::vector<std::string> roman;  // each in Latin letters, for lyrics in other scripts; empty when it needs none
     std::vector<double> time;       // when each line starts, in milliseconds
     bool synced = false;
     bool wordSynced = false;
@@ -36,6 +38,8 @@ struct LyricList {
 // Kaiku's lyrics, through `kaiku --ctl`:
 //   watch lyrics  prints all the lyrics as one line of JSON whenever other lyrics are loaded
 //   watch status  prints the player state at every change, with lyricIndex and lyricWord
+// The Flatpak of Kaiku has no such command on the host, but says the same over its socket in
+// $XDG_RUNTIME_DIR/app, which the host sees too: when that one runs it is asked directly.
 // Both run only while Kaiku has a player on the bus, so nothing is polled and nothing is
 // started when Kaiku is closed or not installed.
 class Lyrics {
@@ -75,16 +79,18 @@ private:
     struct Word {
         double t = 0;  // milliseconds
         std::string text;
+        std::string roman;  // its part of the romanized line; together they are all of it
     };
     struct Line {
         double t = 0;
-        std::string text;
+        std::string text, roman;
         std::vector<Word> words;
+        bool romanTimed = false;  // the words' parts make up the romanized line
     };
     struct Watcher {
         explicit Watcher(const char* which) : what(which) {}
         const char* what;  // "lyrics" or "status"
-        pid_t child = -1;
+        pid_t child = -1;  // -1 too when the pipe is Kaiku's own socket
         int pipe = -1;
         std::string pending;
         std::optional<Clock::time_point> restartAt;
@@ -92,12 +98,13 @@ private:
     };
 
     void start(Watcher& watcher);
+    // Kaiku's socket when it runs as a Flatpak, asked to watch; -1 when it does not.
+    static int askFlatpak(const char* what);
     void stop(Watcher& watcher);
     // True if anything was read.
     bool drain(Watcher& watcher, bool lyrics);
     void follow(double position);
 
-    bool installed_ = false;
     bool running_ = false;
     Watcher lyricsWatcher_{"lyrics"};
     Watcher statusWatcher_{"status"};

@@ -3,6 +3,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "workspaces.hpp"
@@ -68,6 +69,23 @@ public:
     };
     virtual std::vector<Screen> screens() const = 0;
 
+    // How each monitor is set up right now, those that are off included; empty when only the Wayland
+    // protocol says (niri keeps that right by itself).
+    struct Output {
+        std::string name;
+        bool on = true;
+        int width = 0, height = 0;  // of the mode
+        int refresh = 0;            // in mHz
+        int x = 0, y = 0, transform = 0;
+        double scale = 1;
+    };
+    virtual std::vector<Output> outputs() const { return {}; }
+    // Has the compositor read its config again now, when it can be asked to.
+    virtual void reloadConfig() const {}
+
+    // Whether the compositor has read its config again since the last call.
+    bool takeReloaded() { return std::exchange(reloaded_, false); }
+
     // Moves a window to a workspace without following it. False if the compositor refused.
     virtual bool moveClient(const std::string& address, const std::string& selector) const = 0;
     // Asks a window to close.
@@ -78,4 +96,7 @@ public:
     virtual std::optional<WindowItem> activeWindowOn(const std::string& monitor) const = 0;
     // True while the focused window is fullscreen (a maximized one is not).
     virtual bool focusedFullscreen() const = 0;
+
+protected:
+    bool reloaded_ = false;
 };

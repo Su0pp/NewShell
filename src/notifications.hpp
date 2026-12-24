@@ -67,6 +67,12 @@ public:
     void dismissApp(const std::string& app);
     void dismissAll();
     void clearHistory();
+    // A notification from the shell itself. Its buttons come back through takeInvoked().
+    std::uint32_t post(Notification note, int expireMs);
+    // Takes one back: what it told about is over. It does not go to the history.
+    void withdraw(std::uint32_t id) { close(id, 3, false); }
+    std::vector<std::pair<std::uint32_t, std::string>> takeInvoked() { return std::exchange(invoked_, {}); }
+    std::shared_ptr<const Image> iconNamed(const std::string& name);
     // Uses one of the app's actions, then dismisses unless the app keeps it.
     void invoke(std::uint32_t id, const std::string& key);
     // The toast goes; the notification stays listed.
@@ -126,5 +132,7 @@ private:
     bool holding_ = false;
     int heldCount_ = 0;
     std::set<std::string> muted_;
+    std::set<std::uint32_t> own_;  // posted by the shell
+    std::vector<std::pair<std::uint32_t, std::string>> invoked_;
     std::string statePath_;
 };

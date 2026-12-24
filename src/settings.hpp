@@ -55,6 +55,7 @@ public:
     bool showPassiveTrayItems() const { return value("showPassiveTrayItems") != 0; }
     bool lyricsInBar() const { return value("lyricsInBar") != 0; }
     bool lyricsInPlayers() const { return value("lyricsInPlayers") != 0; }
+    bool lyricsRoman() const { return value("lyricsRoman") != 0; }
     bool lockLyrics() const { return value("lockLyrics") != 0; }
     bool nightAuto() const { return value("nightAuto") != 0; }
     double nightLatitude() const { return value("nightLatitude"); }
@@ -65,6 +66,9 @@ public:
     double themeColourfulness() const { return value("themeChroma") / 100.0; }
     bool weather() const { return value("weather") != 0; }
     bool fahrenheit() const { return value("weatherUnit") != 0; }
+    bool brightnessTogether() const { return value("brightnessTogether") != 0; }
+    bool driveMount() const { return value("driveMount") != 0; }
+    int colorFormat() const { return static_cast<int>(value("colorFormat")); }
     bool emojiType() const { return value("emojiType") != 0; }
     int emojiSkinTone() const { return static_cast<int>(value("emojiSkinTone")); }
     bool gameModeNotifications() const { return value("gameModeNotifications") != 0; }

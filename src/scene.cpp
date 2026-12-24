@@ -1,5 +1,7 @@
 #include "scene.hpp"
 
+#include "renderer.hpp"
+
 #include <algorithm>
 #include <charconv>
 #include <cmath>
@@ -24,12 +26,17 @@ constexpr float switcherTop = 116;  // the player switcher, below the panel's to
 // the controls, and the lyrics column to its right. All offsets are from the plain popup's.
 // The cover is big on the left, the title, artist and album sit above the lyrics on the right,
 // and one strip along the bottom holds the controls, visualizer and player switcher.
-constexpr float lyricsTextX = 264;        // where the right-hand column starts
-constexpr float lyricsExtraWidth = lyricsTextX + lyricWidth + 24 - theme::mediaPopupWidth;
-constexpr float lyricsExtraHeight = 168;
-constexpr float lyricsExtraCover = 100;   // the cover grows to 232
-constexpr float lyricsStripTop = 256;     // the bottom strip's top, under the cover
-constexpr float lyricsStripMid = 288;     // the middle of the controls' row
+struct LyricsLayout {
+    float grown;                                      // how much bigger the cover is than on a narrow monitor
+    float textX = 264 + grown;                        // where the right-hand column starts
+    float textWidth = lyricWidth(grown > 0);
+    float extraWidth = textX + textWidth + 24 - theme::mediaPopupWidth;
+    float extraHeight = 168 + grown;
+    float extraCover = 100 + grown;                   // the cover is 232 then, or 292
+    float stripTop = 256 + grown;                     // the bottom strip's top, under the cover
+    float stripMid = 288 + grown;                     // the middle of the controls' row
+    float buttons = grown / 2;                        // the controls stay centred under the cover
+};
 constexpr float lyricsRight = 16;         // right column to the popup's edge
 constexpr float rowBottom = 12;      // under the open popups' bottom row
 constexpr float calendarWidth = 256;
@@ -230,12 +237,18 @@ struct Fades {
 
 // Collects one frame. Layout is written for a bar at the top of the screen;
 // for a bottom bar every rectangle is mirrored, so popups grow upwards.
+TextStyle iconSized(theme::Color color, float size);
+// The height of a romanized line under a lyric line: its rows and a little space above them.
+constexpr float romanGap = 5;
+constexpr float romanRoom(int rows, float row) { return rows > 0 ? static_cast<float>(rows) * row + romanGap : 0.0f; }
+
 struct Builder {
     const BarState& state;
     const Interaction& ui;
     float surfaceHeight;
     Scene scene;
     Layer* layer = nullptr;  // where to draw; nullptr is the bottom one
+    LyricsLayout lyricsAt{state.lyricsBig ? 60.0f : 0.0f};
 
     std::vector<Shape>& shapes() { return layer ? layer->shapes : scene.shapes; }
     std::vector<Wave>& waves() { return layer ? layer->waves : scene.waves; }
@@ -1208,13 +1221,13 @@ void Builder::centre(float barWidth, float sideWidth) {
     // The large clock fills what the calendar leaves, so a wider popup grows the clock, not a gap.
     const float cardWidth = clockWidth - inset - 8 - calendarWidth - inset;
     // Only where it clears the pills at either side of the bar.
-    const bool lyricsFit = (barWidth - theme::mediaPopupWidth - lyricsExtraWidth) / 2 >=
+    const bool lyricsFit = (barWidth - theme::mediaPopupWidth - lyricsAt.extraWidth) / 2 >=
                            sideWidth + theme::pillGap;
     const float lyricsOpen = lyricsFit ? ui.lyrics() : 0.0f;
-    const float mediaHeight = theme::mediaPopupHeight + lyricsOpen * lyricsExtraHeight;
+    const float mediaHeight = theme::mediaPopupHeight + lyricsOpen * lyricsAt.extraHeight;
     const float mediaRow = mediaHeight - rowBottom - item;
     const float mediaWidth = std::max(
-        static_cast<float>(theme::mediaPopupWidth) + lyricsOpen * lyricsExtraWidth, closedWidth);
+        static_cast<float>(theme::mediaPopupWidth) + lyricsOpen * lyricsAt.extraWidth, closedWidth);
 
     // Skip it on screens too narrow to keep it clear of the side pills.
     const float widest = centreWidest;
@@ -1369,7 +1382,7 @@ void Builder::centre(float barWidth, float sideWidth) {
     // either (only the player popup, if it was open when the player went away, keeps it).
     if (ui.mediaPresent() < 0.6f && media < 0.01f) return;
     const bool canOpen = now.available || ui.mediaOpen();
-    const float coverExtra = lyricsOpen * lyricsExtraCover;
+    const float coverExtra = lyricsOpen * lyricsAt.extraCover;
     const float coverSize = lerp(item, bigCover + coverExtra, media);
     const Rect cover{across(coverClosed, rowPad, mediaPad), down(mediaTop + mediaPad),
                      coverSize, coverSize};
@@ -1455,7 +1468,7 @@ void Builder::centre(float barWidth, float sideWidth) {
     const float clearance =
         rowY - (shown.y + lerp(switcherTop, 12, clamp01(lyricsOpen)) + item);
     const float meterClearance =
-        rowY - (shown.y + lerp(largeTop, lyricsStripMid - largeHeight / 2, clamp01(lyricsOpen)) + largeHeight);
+        rowY - (shown.y + lerp(largeTop, lyricsAt.stripMid - largeHeight / 2, clamp01(lyricsOpen)) + largeHeight);
     const Fades fades{.heading = appear(0.55f, 0.35f, 110, 50),
                       .progress = appear(0.6f, 0.35f, 160, 30),
                       .players = appear(0.7f, 0.3f, 168, 24) * clamp01((clearance + 6) / 16),
@@ -1481,7 +1494,7 @@ void Builder::centre(float barWidth, float sideWidth) {
         const float size = lerp(item, bandSize, grown);
         const float inMedia = lerp(previousMedia + offset, bandX, split);
         const Rect rect{across(previousClosed + offset, previousClock + offset, inMedia),
-                        lerp(rowY, down(mediaTop + lyricsStripMid - size / 2), split), size, size};
+                        lerp(rowY, down(mediaTop + lyricsAt.stripMid - size / 2), split), size, size};
         if (enabled) {
             buttonOnScreen(control, rect, radius, color, content);
             label(rect, glyph, icon(content));
@@ -1494,15 +1507,15 @@ void Builder::centre(float barWidth, float sideWidth) {
     };
     const Control previous{ControlKind::Previous}, play{ControlKind::Play},
         next{ControlKind::Next};
-    transport(previous, 0, 54, 40, now.canPrevious,
+    transport(previous, 0, 54 + lyricsAt.buttons, 40, now.canPrevious,
               pressedRadius(previous, full, theme::shapeSm), theme::surfaceContainerHighest,
               theme::onSurface, theme::glyphPrev);
     // Play is a toggle: round while paused, squarer while playing.
     const float playShape = lerp(full, theme::shapeSm, ui.playing());
-    transport(play, 1, 104, 48, now.canToggle,
+    transport(play, 1, 104 + lyricsAt.buttons, 48, now.canToggle,
               pressedRadius(play, playShape, theme::shapeXs), theme::primary, theme::onPrimary,
               now.playing ? theme::glyphPause : theme::glyphPlay);
-    transport(next, 2, 162, 40, now.canNext, pressedRadius(next, full, theme::shapeSm),
+    transport(next, 2, 162 + lyricsAt.buttons, 40, now.canNext, pressedRadius(next, full, theme::shapeSm),
               theme::surfaceContainerHighest, theme::onSurface, theme::glyphNext);
 
     // Shuffle and repeat, only with lyrics, where there is room for them.
@@ -1510,7 +1523,7 @@ void Builder::centre(float barWidth, float sideWidth) {
     if (extras > 0.01f && media > 0.5f) {
         const auto toggle = [&](const Control& control, float bandX, bool on, const char* glyph) {
             constexpr float size = 32;
-            const Rect rect{panel.x + bandX, down(mediaTop + lyricsStripMid - size / 2), size, size};
+            const Rect rect{panel.x + bandX, down(mediaTop + lyricsAt.stripMid - size / 2), size, size};
             const theme::Color tint = on ? theme::primary : theme::onSurfaceVariant;
             const theme::Color none{0, 0, 0, 0};
             if (extras > 0.5f) {
@@ -1519,8 +1532,8 @@ void Builder::centre(float barWidth, float sideWidth) {
             }
             label(rect, glyph, icon(tint), extras);
         };
-        toggle({ControlKind::Shuffle}, 12, now.shuffle, theme::glyphShuffle);
-        toggle({ControlKind::Repeat}, 212, now.repeat != 0,
+        toggle({ControlKind::Shuffle}, 12 + lyricsAt.buttons, now.shuffle, theme::glyphShuffle);
+        toggle({ControlKind::Repeat}, 212 + lyricsAt.buttons, now.repeat != 0,
                now.repeat == 2 ? theme::glyphRepeatOnce : theme::glyphRepeat);
     }
 }
@@ -1744,10 +1757,10 @@ void Builder::forecast(const Rect& shown, float left, float rowY, float opacity,
 void Builder::player(const Rect& shown, float left, float transportX, float rowY,
                      const Fades& fades, float lyricsOpen) {
     const float split = clamp01(lyricsOpen);
-    const float column = lerp(160, lyricsTextX, split);  // where the text starts
+    const float column = lerp(160, lyricsAt.textX, split);  // where the text starts
     // The text keeps one width per layout, so it is not laid out again while the popup grows.
     const float headerWidth = split > 0.5f
-        ? theme::mediaPopupWidth + lyricsExtraWidth - lyricsTextX - lyricsRight
+        ? theme::mediaPopupWidth + lyricsAt.extraWidth - lyricsAt.textX - lyricsRight
         : theme::mediaPopupWidth - 160 - 12;
     const MediaState& now = state.media;
     const float x = left + column;
@@ -1767,14 +1780,14 @@ void Builder::player(const Rect& shown, float left, float transportX, float rowY
     }
     // Where the switcher and the visualizer go: stacked in the plain popup; with lyrics the
     // switcher is above the title and the visualizer runs along the bottom strip.
-    const float fullWidth = theme::mediaPopupWidth + lyricsExtraWidth - lyricsTextX - lyricsRight;
-    const float chipsX = lerp(160, lyricsTextX, split);
+    const float fullWidth = theme::mediaPopupWidth + lyricsAt.extraWidth - lyricsAt.textX - lyricsRight;
+    const float chipsX = lerp(160, lyricsAt.textX, split);
     const float chipsWidth = lerp(theme::mediaPopupWidth - 160 - 12, fullWidth, split);
     const float chipsY = lerp(switcherTop, 12, split);
     const float chipsHeight = lerp(item, 32, split);
-    const float meterX = lerp(160, lyricsTextX, split);
+    const float meterX = lerp(160, lyricsAt.textX, split);
     const float vizWidth = lerp(theme::mediaPopupWidth - 160 - 12, fullWidth, split);
-    const float meterY = lerp(largeTop, lyricsStripMid - largeHeight / 2, split);
+    const float meterY = lerp(largeTop, lyricsAt.stripMid - largeHeight / 2, split);
 
     // Player switcher: a connected button group, the selected one fully round.
     std::vector<const MediaState::Player*> players;
@@ -1821,7 +1834,7 @@ void Builder::player(const Rect& shown, float left, float transportX, float rowY
     // With lyrics the buttons sit above the bar, which then runs the popup's whole width.
     const float barRight =
         lerp(left + transportX - 56,
-             left + theme::mediaPopupWidth + split * lyricsExtraWidth - 60, split);
+             left + theme::mediaPopupWidth + split * lyricsAt.extraWidth - 60, split);
     const bool seekable = now.canSeek && fades.progress > 0.5f;
     const std::optional<float> scrub = now.canSeek ? state.scrub : std::nullopt;
     const float fraction =
@@ -1856,12 +1869,13 @@ void Builder::lyricColumn(const Rect& shown, float left, float bottom, float opa
         state.lyricRows->size() != list.lines->text.size() || opacity <= 0.0f)
         return;
     constexpr float smallRow = 24, bigRow = 31;  // a wrapped row's height at 18 and 24 px
+    constexpr float romanSmallRow = 18, romanBigRow = 20;
     constexpr float pad = 16;                    // above and below a line together
     const LyricLines& lines = *list.lines;
     const auto count = static_cast<int>(lines.text.size());
     const float areaTop = shown.y + 100;  // below the title, artist and album
-    const Rect area{left + lyricsTextX, areaTop, lyricWidth,
-                    std::min(bottom - 8, shown.y + lyricsStripTop - 12) - areaTop};
+    const Rect area{left + lyricsAt.textX, areaTop, lyricsAt.textWidth,
+                    std::min(bottom - 8, shown.y + lyricsAt.stripTop - 12) - areaTop};
     if (area.height < 40) return;
 
     const bool synced = lines.synced;
@@ -1870,8 +1884,8 @@ void Builder::lyricColumn(const Rect& shown, float left, float bottom, float opa
     std::vector<float> top(static_cast<std::size_t>(count) + 1, 0.0f), tall(count);
     for (int i = 0; i < count; ++i) {
         const auto& rows = (*state.lyricRows)[static_cast<std::size_t>(i)];
-        const float small = static_cast<float>(rows[0]) * smallRow + pad;
-        const float big = static_cast<float>(rows[1]) * bigRow + pad;
+        const float small = static_cast<float>(rows.small) * smallRow + romanRoom(rows.romanSmall, romanSmallRow) + pad;
+        const float big = static_cast<float>(rows.large) * bigRow + romanRoom(rows.romanLarge, romanBigRow) + pad;
         const float near = synced ? clamp01(1 - std::abs(position - static_cast<float>(i))) : 0.0f;
         tall[static_cast<std::size_t>(i)] = small + near * (big - small);
         top[static_cast<std::size_t>(i) + 1] = top[static_cast<std::size_t>(i)] + tall[static_cast<std::size_t>(i)];
@@ -1886,14 +1900,15 @@ void Builder::lyricColumn(const Rect& shown, float left, float bottom, float opa
     const auto middle = [&](int i) {
         return top[static_cast<std::size_t>(i)] + tall[static_cast<std::size_t>(i)] / 2;
     };
-    const float sung = synced ? std::clamp(lerp(middle(first), middle(second), mix) -
-                                               area.height * 0.4f,
-                                           0.0f, furthest)
+    // A line too tall for that starts at the top instead of above it.
+    const auto start = [&](int i) { return std::min(middle(i) - area.height * 0.4f, top[static_cast<std::size_t>(i)]); };
+    const float sung = synced ? std::clamp(lerp(start(first), start(second), mix), 0.0f, furthest)
                               : 0.0f;
     scene.lyricLeast = -sung;
     scene.lyricMost = furthest - sung;
     const float offset = std::clamp(sung + ui.lyricScroll(), 0.0f, furthest);
 
+    const float away = clamp01(std::abs(ui.lyricScroll()) / 40);
     const bool seekable = synced && state.media.canSeek && state.media.length > 0;
     scene.hits.push_back({area, {ControlKind::LyricList}});
     const int nearest = synced ? static_cast<int>(std::lround(position)) : -1;
@@ -1910,6 +1925,7 @@ void Builder::lyricColumn(const Rect& shown, float left, float bottom, float opa
         if (synced) {
             const float distance = static_cast<float>(std::abs(i - nearest));
             base = big ? 1.0f : std::max(0.15f, 0.55f - 0.15f * (distance - 1));
+            base = lerp(base, std::max(base, 0.65f), away);  // scrolled by hand: to be read
             if (!big) base = lerp(base, std::max(base, 0.85f), hover);
         }
         // Lines at the edges fade out instead of being cut.
@@ -1919,7 +1935,20 @@ void Builder::lyricColumn(const Rect& shown, float left, float bottom, float opa
         if (alpha > 0.01f) {
             const auto& rows = (*state.lyricRows)[static_cast<std::size_t>(i)];
             TextStyle style = lyricStyle(big);
-            style.maxLines = std::max(1, rows[big ? 1 : 0]);
+            style.maxLines = std::max(1, big ? rows.large : rows.small);
+            // Its share of the height, as that glides between the two sizes.
+            const float near = synced ? clamp01(1 - std::abs(position - static_cast<float>(i))) : 0.0f;
+            const float romanTall = lerp(romanRoom(rows.romanSmall, romanSmallRow),
+                                         romanRoom(rows.romanLarge, romanBigRow), near);
+            if (romanTall > 0) {
+                TextStyle under = lyricRomanStyle(big);
+                under.maxLines = big ? rows.romanLarge : rows.romanSmall;
+                if (big && i == list.index && list.current.wordLit) {
+                    under.litBytes = list.current.romanLitBytes;
+                    under.litColor = theme::primary;
+                }
+                label({area.x, y + height - pad / 2 - romanTall + romanGap, area.width, romanTall - romanGap}, lines.roman[static_cast<std::size_t>(i)], under, alpha, true);
+            }
             std::string content = lines.text[static_cast<std::size_t>(i)];
             if (big) {
                 style.color = list.current.wordLit ? theme::onSurfaceVariant : theme::primary;
@@ -1928,13 +1957,28 @@ void Builder::lyricColumn(const Rect& shown, float left, float bottom, float opa
                     style.litColor = theme::primary;
                 }
             }
-            label({area.x, y + pad / 2, area.width, height - pad}, std::move(content), style,
+            label({area.x, y + pad / 2, area.width, height - pad - romanTall}, std::move(content), style,
                   alpha, true);
         }
         if (seekable) {
             const float from = std::max(y, area.y), to = std::min(y + height, area.y + area.height);
             if (to > from) scene.hits.push_back({{area.x, from, area.width, to - from}, control});
         }
+    }
+    // Scrolled away from the song: a button takes them back at once.
+    if (synced && away > 0.01f) {
+        const Control control{ControlKind::LyricSync};
+        const Rect pill{area.x + area.width - 104, area.y + area.height - 36, 104, 36};
+        const float alpha = opacity * away;
+        const theme::Color fill = theme::mix(theme::primaryContainer, theme::onPrimaryContainer,
+                                             clamp01(theme::hoverLayer * ui.hoverAmount(control) + theme::pressLayer * ui.pressAmount(control)));
+        layer = &scene.top;  // over the lines
+        shapeOnScreen(pill, pressedRadius(control, 18, theme::shapeMd), faded(fill, alpha));
+        if (ui.lyricsScrolled()) scene.hits.push_back({pill, control});
+        label({pill.x + 8, pill.y, 28, pill.height}, "\U000F04E6", iconSized(theme::onPrimaryContainer, 18), alpha);
+        label({pill.x + 40, pill.y, pill.width - 48, pill.height}, "Resync",
+              text(theme::weightBold, theme::onPrimaryContainer, theme::textMd), alpha, true);
+        layer = nullptr;
     }
 }
 
@@ -2017,6 +2061,11 @@ constexpr const char* glyphImage = "\U000F02E9";
 constexpr const char* glyphPower = "\U000F0425";
 constexpr const char* glyphLogout = "\U000F0343";
 constexpr const char* glyphRestart = "\U000F0709";
+constexpr const char* glyphCable = "\U000F0200";
+constexpr const char* glyphVpn = "\U000F0582";
+constexpr const char* glyphDrive = "\U000F129E";
+constexpr const char* glyphEject = "\U000F01EA";
+constexpr const char* glyphOpenFolder = "\U000F0770";
 constexpr const char* glyphBrightness = "\U000F00DF";
 constexpr const char* glyphWifi = "\U000F05A9";
 constexpr const char* glyphBell = "\U000F009A";
@@ -2114,8 +2163,10 @@ struct HubBuilder {
                    bool muted, float alpha, float dx);
     void toastStack(const ToastState& toasts);
     void mainPage(float alpha, float dx);
+    float drivesCard(float y, float alpha, float dx);
     void bluetoothPage(float alpha, float dx);
     void wifiPage(float alpha, float dx);
+    void linkRow(const Rect& rect, const LinksState::Link& link, float alpha);
     void powerMenu();
 };
 
@@ -2164,6 +2215,11 @@ void HubBuilder::banner(float y, float alpha, float dx) {
            b.pressedRadius(wallpaperControl, 20, theme::shapeSm), theme::surfaceContainerHighest,
            theme::onSurfaceVariant, alpha);
     label(wallpaperRect, glyphImage, iconSized(theme::onSurfaceVariant, 18), alpha);
+    const Control settingsControl{ControlKind::HubSettings};
+    const Rect settingsRect = at(right - 14 - 40 - 3 * 48, y + 14, 40, 40, dx);
+    button(settingsControl, settingsRect, b.pressedRadius(settingsControl, 20, theme::shapeSm), theme::surfaceContainerHighest,
+           theme::onSurfaceVariant, alpha);
+    label(settingsRect, "\U000F0493", iconSized(theme::onSurfaceVariant, 18), alpha);
     button(powerControl, powerRect,
            b.pressedRadius(powerControl, lerp(20, theme::shapeMd, powerOpen), theme::shapeSm),
            theme::mix(theme::surfaceContainerHighest, theme::errorContainer, powerOpen),
@@ -2173,7 +2229,7 @@ void HubBuilder::banner(float y, float alpha, float dx) {
           alpha);
 
     const float textX = hubMargin + 14 + 42 + 12;
-    const float textWidth = (right - 14 - 40 - 8 - 40 - 8 - 40 - 8) - textX;
+    const float textWidth = (right - 14 - 40 - 3 * 48 - 8) - textX;
     label(at(textX, y + 14, textWidth, 22, dx), hub.user,
           text(theme::weightBold, theme::onSurface, theme::textLg), alpha, true);
     label(at(textX, y + 36, textWidth, 18, dx), hub.uptime,
@@ -2730,6 +2786,38 @@ void HubBuilder::toastStack(const ToastState& toasts) {
     }
 }
 
+// Sticks and memory cards: open one, or have it ready to be unplugged. Returns the height it took.
+float HubBuilder::drivesCard(float y, float alpha, float dx) {
+    if (hub.drives.empty()) return 0;
+    constexpr float row = 52;
+    const std::size_t count = std::min<std::size_t>(hub.drives.size(), 4);
+    const float cardHeight = static_cast<float>(count) * row + 8;
+    shape(at(hubMargin, y, hubInner, cardHeight, dx), theme::shapeXl, faded(theme::surfaceContainerHigh, alpha));
+    for (std::size_t i = 0; i < count; ++i) {
+        const HubState::DriveRow& drive = hub.drives[i];
+        const float top = y + 4 + static_cast<float>(i) * row;
+        label(at(hubMargin + 14, top, 30, row, dx), glyphDrive, iconSized(theme::primary, 22), alpha);
+        const float dim = drive.volume.busy ? 0.6f : 1.0f;
+        label(at(hubMargin + 52, top + 8, hubInner - 52 - 100, 20, dx), drive.volume.name, text(theme::weightBold, theme::onSurface),
+              alpha * dim, true);
+        label(at(hubMargin + 52, top + 27, hubInner - 52 - 100, 18, dx), drive.detail,
+              text(theme::weightText, theme::onSurfaceVariant, theme::textSm), alpha * dim, true);
+        if (drive.volume.busy) continue;
+        const float right = hubMargin + hubInner - 10;
+        if (drive.last) {
+            const Control eject{ControlKind::DriveEject, drive.volume.drive};
+            const Rect r = at(right - 38, top + 7, 38, 38, dx);
+            button(eject, r, b.pressedRadius(eject, 19, theme::shapeSm), theme::surfaceContainerHighest, theme::onSurface, alpha);
+            label(r, glyphEject, iconSized(theme::onSurface, 18), alpha);
+        }
+        const Control open{ControlKind::DriveOpen, drive.volume.id};
+        const Rect r = at(right - 38 - 6 - 38, top + 7, 38, 38, dx);
+        button(open, r, b.pressedRadius(open, 19, theme::shapeSm), theme::primaryContainer, theme::onPrimaryContainer, alpha);
+        label(r, glyphOpenFolder, iconSized(theme::onPrimaryContainer, 18), alpha);
+    }
+    return cardHeight + hubGap;
+}
+
 void HubBuilder::mainPage(float alpha, float dx) {
     float y = hubMargin;
     banner(y, alpha, dx);
@@ -2769,12 +2857,19 @@ void HubBuilder::mainPage(float alpha, float dx) {
             wifiStatus = active->ssid;
         }
     }
+    // A cable counts when no Wi-Fi is in use, and a VPN is worth knowing about either way.
+    const LinksState::Link* cable = hub.links.wired();
+    const bool byCable = cable && !wf.active();
+    if (byCable) wifiStatus = "Wired";
+    else if (!wf.available && !hub.links.links.empty()) wifiStatus = "Not connected";
+    if (hub.links.vpn()) wifiStatus += " \u00b7 VPN";
     const auto* wifiActive = wf.active();
     tile(wifi, "wifi",
-         !wf.available || !wf.enabled ? glyphWifiOff
+         byCable                      ? glyphCable
+         : !wf.available || !wf.enabled ? glyphWifiOff
          : wifiActive                 ? wifiGlyph(wifiActive->strength, false)
                                       : glyphWifi,
-         "Wi-Fi", wifiStatus, hub.tiles[0], wf.available, alpha);
+         wf.available && !byCable ? "Wi-Fi" : "Network", wifiStatus, hub.tiles[0], wf.available || !hub.links.links.empty(), alpha);
     tile(bluetooth, "bluetooth",
          bt.available && bt.powered ? theme::glyphBluetooth : theme::glyphBluetoothOff,
          "Bluetooth", btStatus, hub.tiles[1], bt.available, alpha);
@@ -2794,6 +2889,7 @@ void HubBuilder::mainPage(float alpha, float dx) {
         systemCard(y, alpha, dx);
         y += systemHeight + hubGap;
     }
+    y += drivesCard(y, alpha, dx);
     const float player = playerCard(y, alpha, dx);
     if (player > 0) y += player + hubGap + 6;
     notifications(y, alpha, dx);
@@ -2963,6 +3059,36 @@ void HubBuilder::bluetoothPage(float alpha, float dx) {
 // The Wi-Fi page: a header with the radio switch and scan button, then the
 // networks in range, which scroll when there are more than fit. The network
 // being given a password is a taller card with the field in it.
+void HubBuilder::linkRow(const Rect& rect, const LinksState::Link& link, float alpha) {
+    const Control control{ControlKind::NetLink, link.id};
+    const theme::Color color = link.active ? theme::secondaryContainer : theme::surfaceContainerHigh;
+    const theme::Color content = link.active ? theme::onSecondaryContainer : theme::onSurface;
+    const bool usable = link.vpn || link.cable || link.active;
+    const float radius = b.pressedRadius(control, theme::shapeLg, theme::shapeSm);
+    if (usable) button(control, rect, radius, color, content, alpha);
+    else shape(rect, radius, faded(color, alpha));
+    const float dim = usable ? 1.0f : 0.5f;
+    label({rect.x + 12, rect.y, 32, rect.height}, link.vpn ? glyphVpn : glyphCable, iconSized(content, 22), alpha * dim);
+    std::string status = link.busy ? (link.active ? "Disconnecting\u2026" : "Connecting\u2026")
+                         : link.active ? "Connected"
+                         : !link.cable ? "No cable"
+                                       : "Not connected";
+    if (!link.detail.empty()) status += " \u00b7 " + link.detail;
+    const bool failed = !link.error.empty();
+    if (failed) status = link.error;
+    const float chip = link.active && !link.busy ? 88.0f : 0.0f;
+    const float textRight = chip > 0 ? chip + 22 : 14.0f;
+    label({rect.x + 54, rect.y + 11, rect.width - 54 - textRight, 20}, link.vpn ? link.name : "Wired \u00b7 " + link.name,
+          text(theme::weightText, content), alpha * dim, true);
+    label({rect.x + 54, rect.y + 32, rect.width - 54 - textRight, 16}, status,
+          text(theme::weightText, failed ? theme::error : content, theme::textSm), alpha * dim * (failed ? 1.0f : 0.7f), true);
+    if (chip > 0) {
+        const Rect r{rect.x + rect.width - chip - 12, rect.y + 16, chip, 28};
+        shape(r, 14, faded(content, 0.14f * alpha));
+        label(r, "Disconnect", text(theme::weightText, content, theme::textSm), alpha);
+    }
+}
+
 void HubBuilder::wifiPage(float alpha, float dx) {
     const WifiState& wf = hub.wifi;
     const bool usable = wf.available && wf.enabled;
@@ -2980,39 +3106,44 @@ void HubBuilder::wifiPage(float alpha, float dx) {
                            : wf.active() ? "Connected to " + wf.active()->ssid
                            : wf.scanning ? "Scanning…"
                                          : "Not connected";
+    const std::vector<LinksState::Link>& links = hub.links.links;
+    if (hub.links.wired() && !wf.active() && !wf.connecting()) subtitle = "Connected by cable";
+    else if (!wf.available && !links.empty()) subtitle = "Not connected";
     const float titleWidth = hubInner - 56 - 104;
-    label(at(hubMargin + 56, hubMargin + 3, titleWidth, 22, dx), "Wi-Fi",
+    label(at(hubMargin + 56, hubMargin + 3, titleWidth, 22, dx), links.empty() ? "Wi-Fi" : "Network",
           text(theme::weightBold, theme::onSurface, 18), alpha, true);
     label(at(hubMargin + 56, hubMargin + 26, titleWidth, 16, dx), subtitle,
           text(theme::weightText, theme::onSurfaceVariant, theme::textSm), alpha, true);
 
-    // The radio switch.
-    const Control power{ControlKind::WifiPower};
-    const Rect switchRect = at(right - 44, hubMargin, 44, 44, dx);
-    const theme::Color switchColor = usable ? theme::primary : theme::surfaceContainerHighest;
-    const theme::Color switchContent = usable ? theme::onPrimary : theme::onSurface;
-    const float switchRadius = b.pressedRadius(power, usable ? 22 : theme::shapeMd, theme::shapeSm);
-    if (wf.available) {
-        button(power, switchRect, switchRadius, switchColor, switchContent, alpha);
-    } else {
-        shape(switchRect, switchRadius, faded(switchColor, alpha));
-    }
-    label(switchRect, usable ? glyphWifi : glyphWifiOff, iconSized(switchContent, 20),
-          wf.available ? alpha : alpha * 0.38f);
+    if (wf.available || links.empty()) {
+        // The radio switch.
+        const Control power{ControlKind::WifiPower};
+        const Rect switchRect = at(right - 44, hubMargin, 44, 44, dx);
+        const theme::Color switchColor = usable ? theme::primary : theme::surfaceContainerHighest;
+        const theme::Color switchContent = usable ? theme::onPrimary : theme::onSurface;
+        const float switchRadius = b.pressedRadius(power, usable ? 22 : theme::shapeMd, theme::shapeSm);
+        if (wf.available) {
+            button(power, switchRect, switchRadius, switchColor, switchContent, alpha);
+        } else {
+            shape(switchRect, switchRadius, faded(switchColor, alpha));
+        }
+        label(switchRect, usable ? glyphWifi : glyphWifiOff, iconSized(switchContent, 20),
+              wf.available ? alpha : alpha * 0.38f);
 
-    // Scan again.
-    const Control scan{ControlKind::WifiScan};
-    const Rect scanRect = at(right - 44 - 8 - 44, hubMargin, 44, 44, dx);
-    const theme::Color scanColor = wf.scanning ? theme::secondaryContainer : theme::surfaceContainerHigh;
-    const theme::Color scanContent = wf.scanning ? theme::onSecondaryContainer : theme::onSurface;
-    if (usable) {
-        button(scan, scanRect,
-               b.pressedRadius(scan, wf.scanning ? theme::shapeMd : 22, theme::shapeSm), scanColor,
-               scanContent, alpha);
-    } else {
-        shape(scanRect, 22, faded(scanColor, alpha));
+        // Scan again.
+        const Control scan{ControlKind::WifiScan};
+        const Rect scanRect = at(right - 44 - 8 - 44, hubMargin, 44, 44, dx);
+        const theme::Color scanColor = wf.scanning ? theme::secondaryContainer : theme::surfaceContainerHigh;
+        const theme::Color scanContent = wf.scanning ? theme::onSecondaryContainer : theme::onSurface;
+        if (usable) {
+            button(scan, scanRect,
+                   b.pressedRadius(scan, wf.scanning ? theme::shapeMd : 22, theme::shapeSm), scanColor,
+                   scanContent, alpha);
+        } else {
+            shape(scanRect, 22, faded(scanColor, alpha));
+        }
+        label(scanRect, glyphRefresh, iconSized(scanContent, 20), usable ? alpha : alpha * 0.38f);
     }
-    label(scanRect, glyphRefresh, iconSized(scanContent, 20), usable ? alpha : alpha * 0.38f);
 
     // The networks.
     const float top = hubMargin + 44 + hubGap + 4;
@@ -3020,8 +3151,10 @@ void HubBuilder::wifiPage(float alpha, float dx) {
     const Rect list = at(hubMargin, top, hubInner, room, dx);
     if (alpha > 0.5f) b.scene.hits.push_back({list, {ControlKind::WifiList}});
 
-    const int count = static_cast<int>(wf.networks.size());
-    if (count == 0 || !usable) {
+    // Cables and VPNs first, then the networks, in one list.
+    const int linkCount = static_cast<int>(links.size());
+    const int count = linkCount + (usable ? static_cast<int>(wf.networks.size()) : 0);
+    if (count == 0) {
         label({list.x, list.y + room / 2 - 40, list.width, 44}, usable ? glyphWifi : glyphWifiOff,
               iconSized(theme::outline, 40), alpha);
         label({list.x, list.y + room / 2 + 8, list.width, 20},
@@ -3033,13 +3166,15 @@ void HubBuilder::wifiPage(float alpha, float dx) {
     }
 
     constexpr float promptHeight = 156, gap = hubDevicePitch - hubDeviceRow;
-    const auto heightOf = [&](const WifiState::Network& network) {
+    const auto heightOf = [&](int i) {
+        if (i < linkCount) return hubDeviceRow;
+        const WifiState::Network& network = wf.networks[static_cast<std::size_t>(i - linkCount)];
         return hub.prompt.open && network.ssid == hub.prompt.ssid ? promptHeight : hubDeviceRow;
     };
     // The first row that can be the top one with everything below it in view.
     int lastFirst = count - 1;
     for (float used = 0; lastFirst >= 0; --lastFirst) {
-        used += heightOf(wf.networks[lastFirst]) + (used > 0 ? gap : 0);
+        used += heightOf(lastFirst) + (used > 0 ? gap : 0);
         if (used > room) break;
     }
     lastFirst = std::clamp(lastFirst + 1, 0, count - 1);
@@ -3048,12 +3183,16 @@ void HubBuilder::wifiPage(float alpha, float dx) {
 
     float rowY = top;
     for (int i = first; i < count; ++i) {
-        const WifiState::Network& network = wf.networks[i];
-        const bool asking = hub.prompt.open && network.ssid == hub.prompt.ssid;
-        const float rowHeight = heightOf(network);
+        const float rowHeight = heightOf(i);
         if (i > first && rowY - top + rowHeight > room) break;
         const Rect rect = at(hubMargin, rowY, hubInner, rowHeight, dx);
         rowY += rowHeight + gap;
+        if (i < linkCount) {
+            linkRow(rect, links[static_cast<std::size_t>(i)], alpha);
+            continue;
+        }
+        const WifiState::Network& network = wf.networks[static_cast<std::size_t>(i - linkCount)];
+        const bool asking = hub.prompt.open && network.ssid == hub.prompt.ssid;
 
         const Control control{ControlKind::WifiNetwork, network.ssid};
         const bool joined = network.active;
@@ -3334,6 +3473,23 @@ TextStyle launcherMenuStyle() { return text(theme::weightText, theme::onSurface,
 
 TextStyle pillTitleStyle() { return text(theme::weightText, theme::onSurface); }
 
+TextStyle lyricRomanStyle(bool current) {
+    return text(theme::weightText, theme::onSurfaceVariant, current ? 15 : 13);
+}
+std::shared_ptr<const std::vector<LyricRows>> measureLyrics(const Renderer& measure, const LyricLines& lines, float width, bool lock,
+                                                             bool romanized) {
+    auto rows = std::make_shared<std::vector<LyricRows>>();
+    const auto style = lock ? lockLyricStyle : lyricStyle;
+    for (std::size_t i = 0; i < lines.text.size(); ++i) {
+        LyricRows row{measure.textLines(lines.text[i], style(false), width), measure.textLines(lines.text[i], style(true), width)};
+        if (romanized && i < lines.roman.size() && !lines.roman[i].empty()) {
+            row.romanSmall = std::max(1, measure.textLines(lines.roman[i], lyricRomanStyle(false), width));
+            row.romanLarge = std::max(1, measure.textLines(lines.roman[i], lyricRomanStyle(true), width));
+        }
+        rows->push_back(row);
+    }
+    return rows;
+}
 TextStyle lockLyricStyle(bool current) {
     return text(theme::weightBold, theme::onSurface, current ? 24 : 15);
 }
@@ -3450,7 +3606,8 @@ Scene layoutOsd(float width, float height, const OsdState& state, const Interact
         const Rect tile{x + 10, y + (h - 44) / 2, 44, 44};
         b.shapeOnScreen(tile, 22,
                         faded(state.on ? theme::primaryContainer : theme::surfaceContainerHighest, cardAlpha));
-        b.label(tile, state.glyph,
+        if (state.swatch) b.shapeOnScreen(tile, 22, faded(*state.swatch, cardAlpha));
+        else b.label(tile, state.glyph,
                 {theme::fontIcon, 22, 400,
                  faded(state.on ? theme::onPrimaryContainer : theme::onSurfaceVariant, cardAlpha), true});
         const float tx = tile.x + 44 + 12;
@@ -4524,7 +4681,10 @@ Scene layoutLauncher(float width, float height, const LauncherState& state, cons
         } else {
             b.shapeOnScreen(tile, 12, faded(tertiary ? theme::tertiaryContainer : theme::primaryContainer, alpha));
             const theme::Color ink = tertiary ? theme::onTertiaryContainer : theme::onPrimaryContainer;
-            if (row.kind == LauncherRow::Kind::Emoji) {
+            if (row.swatch) {
+                b.shapeOnScreen(tile, 12, faded(theme::outline, alpha));
+                b.shapeOnScreen({tile.x + 1, tile.y + 1, tile.width - 2, tile.height - 2}, 11, faded(*row.swatch, alpha));
+            } else if (row.kind == LauncherRow::Kind::Emoji) {
                 // The emoji in its own colours (from the emoji font), a symbol in the tile's.
                 b.label(tile, row.glyph, iconSized(ink, 22), alpha);
             } else if (!row.glyph.empty() && row.kind != LauncherRow::Kind::App) {
@@ -4943,14 +5103,15 @@ Scene layoutLock(float width, float height, const LockState& state, const Intera
             const LyricLines& lines = *state.lyrics.lines;
             const auto count = static_cast<int>(lines.text.size());
             constexpr float smallRow = 19, bigRow = 30, pad = 10;
+            constexpr float romanSmallRow = 18, romanBigRow = 20;
             const Rect area{card.x + 20, card.y + 196 - 6, lockLyricWidth, lyricsArea - 20};
             const bool synced = lines.synced;
             const float position = synced ? ui.lyricPosition() : 0.0f;
             std::vector<float> top(static_cast<std::size_t>(count) + 1, 0.0f), tall(static_cast<std::size_t>(count));
             for (int i = 0; i < count; ++i) {
                 const auto& rows = (*state.lyricRows)[static_cast<std::size_t>(i)];
-                const float small = static_cast<float>(rows[0]) * smallRow + pad;
-                const float big = static_cast<float>(rows[1]) * bigRow + pad;
+                const float small = static_cast<float>(rows.small) * smallRow + romanRoom(rows.romanSmall, romanSmallRow) + pad;
+                const float big = static_cast<float>(rows.large) * bigRow + romanRoom(rows.romanLarge, romanBigRow) + pad;
                 const float near = synced ? clamp01(1 - std::abs(position - static_cast<float>(i))) : 0.0f;
                 tall[static_cast<std::size_t>(i)] = small + near * (big - small);
                 top[static_cast<std::size_t>(i) + 1] = top[static_cast<std::size_t>(i)] + tall[static_cast<std::size_t>(i)];
@@ -4963,8 +5124,8 @@ Scene layoutLock(float width, float height, const LockState& state, const Intera
                 return top[static_cast<std::size_t>(i)] + tall[static_cast<std::size_t>(i)] / 2;
             };
             const float furthest = std::max(0.0f, top[static_cast<std::size_t>(count)] - area.height);
-            const float offset = synced ? std::clamp(lerp(middle(first), middle(second), mix) - area.height * 0.4f,
-                                                     0.0f, furthest)
+            const auto start = [&](int i) { return std::min(middle(i) - area.height * 0.4f, top[static_cast<std::size_t>(i)]); };
+            const float offset = synced ? std::clamp(lerp(start(first), start(second), mix), 0.0f, furthest)
                                         : 0.0f;
             const int nearest = synced ? static_cast<int>(std::lround(position)) : -1;
             for (int i = 0; i < count; ++i) {
@@ -4983,7 +5144,20 @@ Scene layoutLock(float width, float height, const LockState& state, const Intera
                 if (lineAlpha <= 0.01f) continue;
                 const auto& rows = (*state.lyricRows)[static_cast<std::size_t>(i)];
                 TextStyle style = lockLyricStyle(big);
-                style.maxLines = std::max(1, rows[big ? 1 : 0]);
+                style.maxLines = std::max(1, big ? rows.large : rows.small);
+            // Its share of the height, as that glides between the two sizes.
+            const float near = synced ? clamp01(1 - std::abs(position - static_cast<float>(i))) : 0.0f;
+            const float romanTall = lerp(romanRoom(rows.romanSmall, romanSmallRow),
+                                         romanRoom(rows.romanLarge, romanBigRow), near);
+            if (romanTall > 0) {
+                TextStyle under = lyricRomanStyle(big);
+                under.maxLines = big ? rows.romanLarge : rows.romanSmall;
+                if (big && i == state.lyrics.index && state.lyrics.current.wordLit) {
+                    under.litBytes = state.lyrics.current.romanLitBytes;
+                    under.litColor = accent;
+                }
+                b.label({area.x, y + height - pad / 2 - romanTall + romanGap, area.width, romanTall - romanGap}, lines.roman[static_cast<std::size_t>(i)], under, lineAlpha, true);
+            }
                 std::string content = lines.text[static_cast<std::size_t>(i)];
                 if (big) {
                     style.color = state.lyrics.current.wordLit ? theme::onSurfaceVariant : accent;
@@ -4993,7 +5167,7 @@ Scene layoutLock(float width, float height, const LockState& state, const Intera
                         style.litColor = accent;
                     }
                 }
-                b.label({area.x, y + pad / 2, area.width, height - pad}, std::move(content), style, lineAlpha, true);
+                b.label({area.x, y + pad / 2, area.width, height - pad - romanTall}, std::move(content), style, lineAlpha, true);
             }
         }
         b.layer = nullptr;
@@ -5132,4 +5306,175 @@ Scene layoutBar(float width, float height, const BarState& state, const Interact
     builder.recording(width);
     builder.status(width);  // last, so its popup is on top
     return std::move(builder.scene);
+}
+
+// ---- The password prompt -------------------------------------------------------------------
+
+TextStyle promptMessageStyle() {
+    TextStyle style = text(theme::weightText, theme::onSurface, 14);
+    style.maxLines = 5;
+    style.centred = true;
+    return style;
+}
+
+TextStyle promptCommandStyle() {
+    TextStyle style = text(400, theme::onSurfaceVariant, theme::textSm);
+    style.family = "monospace";
+    style.maxLines = 3;
+    return style;
+}
+
+Scene layoutPrompt(float width, float height, const PromptState& state, const Interaction& ui) {
+    BarState dummy;
+    Builder b{dummy, ui, height, {}};
+    Scene& scene = b.scene;
+    const float alpha = clamp01(state.present);
+    b.shapeOnScreen({0, 0, width, height}, 0.0f, faded({0, 0, 0, 1}, 0.55f * alpha));
+
+    const float messageHeight = 20.0f * static_cast<float>(std::clamp(state.messageLines, 1, 5));
+    const float commandHeight =
+        state.command.empty() ? 0 : 12 + 18.0f * static_cast<float>(std::clamp(state.commandLines, 1, 3)) + 12;
+    const std::string note = state.checking ? "Checking\u2026" : !state.error.empty() ? state.error : state.info;
+    const float cardHeight = 24 + 56 + 14 + 26 + 8 + messageHeight + (commandHeight > 0 ? 14 + commandHeight : 0) + 16 +
+                             40 + 10 + 52 + 8 + 18 + 12 + 44 + 24;
+    // It grows a little into place.
+    const float lift = (1 - state.present) * 24;
+    const Rect card{std::round((width - promptWidth) / 2 + state.shake), std::round((height - cardHeight) / 2 + lift),
+                    promptWidth, cardHeight};
+    b.shapeOnScreen({card.x - 1, card.y - 1, card.width + 2, card.height + 2}, theme::shapeXl + 1,
+                    faded(theme::outlineVariant, alpha));
+    b.shapeOnScreen(card, theme::shapeXl, faded(theme::surfaceContainerHigh, alpha));
+    scene.popupPanels.push_back(card);
+    scene.hits.push_back({card, {ControlKind::Panel}});
+    const float left = card.x + 24;
+    float y = card.y + 24;
+
+    const Rect badge{card.x + (promptWidth - 56) / 2, y, 56, 56};
+    b.shapeOnScreen(badge, 20, faded(theme::primaryContainer, alpha));
+    if (state.icon) {
+        scene.pictures.push_back({{badge.x + 10, badge.y + 10, 36, 36}, 6, state.icon, alpha});
+    } else {
+        b.label(badge, "\U000F099D", iconSized(theme::onPrimaryContainer, 28), alpha);
+    }
+    y += 56 + 14;
+    b.label({left, y, promptTextWidth, 26}, "Password needed", text(theme::weightBold, theme::onSurface, 20), alpha);
+    y += 26 + 8;
+    b.label({left, y, promptTextWidth, messageHeight}, state.message, promptMessageStyle(), alpha);
+    y += messageHeight;
+    if (commandHeight > 0) {
+        y += 14;
+        b.shapeOnScreen({left, y, promptTextWidth, commandHeight}, theme::shapeMd, faded(theme::surfaceContainerLow, alpha));
+        b.label({left + 12, y, promptTextWidth - 24, commandHeight}, state.command, promptCommandStyle(), alpha, true);
+        y += commandHeight;
+    }
+    y += 16;
+
+    // Who answers. With several to choose from it is a button.
+    {
+        const Control control{ControlKind::PromptUser};
+        const Rect row{left, y, promptTextWidth, 40};
+        if (state.canSwitch) {
+            b.buttonOnScreen(control, row, b.pressedRadius(control, 20, theme::shapeSm),
+                             faded(theme::surfaceContainerHighest, alpha), theme::onSurface);
+        } else {
+            b.shapeOnScreen(row, 20, faded(theme::surfaceContainer, alpha));
+        }
+        b.label({row.x + 8, row.y, 32, 40}, glyphAccount, iconSized(theme::primary, 20), alpha);
+        b.label({row.x + 44, row.y, row.width - 130, 40}, state.user, text(theme::weightBold, theme::onSurface), alpha, true);
+        if (state.canSwitch)
+            b.label({row.x + row.width - 80, row.y, 68, 40}, "Change", text(theme::weightText, theme::primary, theme::textSm), alpha);
+        y += 40 + 10;
+    }
+
+    const bool wrong = !state.error.empty() && !state.checking;
+    const Rect field{left, y, promptTextWidth, 52};
+    b.shapeOnScreen(field, 26, faded(wrong ? theme::error : theme::primary, alpha));
+    b.shapeOnScreen({field.x + 2, field.y + 2, field.width - 4, field.height - 4}, 24, faded(theme::surfaceContainerHighest, alpha));
+    b.label({field.x + 8, field.y, 36, field.height}, glyphLock, iconSized(theme::onSurfaceVariant, 18), alpha);
+    const float textX = field.x + 46;
+    const float right = state.canReveal ? 52.0f : 18.0f;
+    if (state.typed == 0) {
+        if (!state.checking && !state.stopped)
+            b.shapeOnScreen({textX, field.y + 16, 2, 20}, 1, faded(theme::primary, alpha));
+        b.label({textX + 6, field.y, field.width - 46 - right - 6, field.height}, state.prompt,
+                text(theme::weightText, theme::onSurfaceVariant, theme::textLg), alpha, true);
+    } else if (!state.text.empty()) {
+        b.label({textX, field.y, field.width - 46 - right, field.height}, state.text,
+                text(theme::weightText, theme::onSurface, theme::textLg), alpha, true);
+    } else {
+        const int most = static_cast<int>((field.width - 46 - right - (state.capsLock ? 44 : 0)) / 15);
+        for (int i = 0; i < std::min(state.typed, most); ++i)
+            b.shapeOnScreen({textX + 1 + static_cast<float>(i) * 15, field.y + 20.5f, 11, 11}, 5.5f, faded(theme::onSurface, alpha));
+    }
+    if (state.capsLock)
+        b.label({field.x + field.width - right - 44, field.y, 40, field.height}, "CAPS",
+                text(theme::weightBold, theme::tertiary, theme::textSm), alpha);
+    if (state.canReveal) {
+        const Control reveal{ControlKind::PromptReveal};
+        const Rect eye{field.x + field.width - 46, field.y + 6, 40, 40};
+        b.buttonOnScreen(reveal, eye, b.pressedRadius(reveal, 20, theme::shapeSm), {0, 0, 0, 0}, theme::onSurface);
+        b.label(eye, state.revealed ? "\U000F0209" : "\U000F0208", iconSized(theme::onSurfaceVariant, 20), alpha);
+    }
+    y += 52 + 8;
+    if (!note.empty())
+        b.label({left + 8, y, promptTextWidth - 16, 18}, note,
+                text(theme::weightText, wrong ? theme::error : theme::onSurfaceVariant, theme::textMd), alpha);
+    else
+        b.label({left + 8, y, promptTextWidth - 16, 18}, state.action, text(theme::weightText, theme::outline, theme::textSm), alpha);
+    y += 18 + 12;
+
+    const float half = (promptTextWidth - 10) / 2;
+    const Control no{ControlKind::PromptCancel}, yes{ControlKind::PromptAccept};
+    const Rect noRect{left, y, half, 44}, yesRect{left + half + 10, y, half, 44};
+    b.buttonOnScreen(no, noRect, b.pressedRadius(no, 22, theme::shapeSm), faded(theme::surfaceContainerHighest, alpha), theme::onSurface);
+    b.label(noRect, "Cancel", text(theme::weightBold, theme::onSurface, 14), alpha);
+    const bool ready = state.stopped || (state.typed > 0 && !state.checking);
+    b.buttonOnScreen(yes, yesRect, b.pressedRadius(yes, 22, theme::shapeSm),
+                     faded(ready ? theme::primary : theme::surfaceContainerHighest, alpha), ready ? theme::onPrimary : theme::outline);
+    b.label(yesRect, state.stopped ? "Try again" : "Continue",
+            text(theme::weightBold, ready ? theme::onPrimary : theme::outline, 14), alpha);
+    return std::move(b.scene);
+}
+
+// ---- The colour picker -----------------------------------------------------------------------
+
+Scene layoutPicker(float width, float height, const PickerState& state, const Interaction& ui) {
+    BarState dummy;
+    Builder b{dummy, ui, height, {}};
+    if (!state.shown || state.pixels.empty()) return std::move(b.scene);
+    constexpr float lens = 168, pad = 8, foot = 40, away = 22;
+    const float cardWidth = lens + 2 * pad, cardHeight = lens + pad + foot;
+    // Beside the pointer, on whichever side there is room.
+    float x = state.x + away, y = state.y + away;
+    if (x + cardWidth > width - 4) x = state.x - away - cardWidth;
+    if (y + cardHeight > height - 4) y = state.y - away - cardHeight;
+    x = std::round(std::clamp(x, 4.0f, std::max(4.0f, width - cardWidth - 4)));
+    y = std::round(std::clamp(y, 4.0f, std::max(4.0f, height - cardHeight - 4)));
+    b.shapeOnScreen({x - 1, y - 1, cardWidth + 2, cardHeight + 2}, theme::shapeLg + 1, theme::outlineVariant);
+    b.shapeOnScreen({x, y, cardWidth, cardHeight}, theme::shapeLg, theme::surface);
+    const float left = x + pad, top = y + pad;
+    const auto edge = [&](int i) { return std::round(lens * static_cast<float>(i) / static_cast<float>(state.across)); };
+    for (int row = 0; row < state.across; ++row)
+        for (int column = 0; column < state.across; ++column) {
+            const auto i = static_cast<std::size_t>(row * state.across + column);
+            b.shapeOnScreen({left + edge(column), top + edge(row), edge(column + 1) - edge(column), edge(row + 1) - edge(row)}, 0.0f,
+                            state.pixels[i]);
+        }
+    // A dark and a light frame around the middle one: one of them shows on any colour.
+    const int half = state.across / 2;
+    const Rect middle{left + edge(half), top + edge(half), edge(half + 1) - edge(half), edge(half + 1) - edge(half)};
+    const auto frame = [&](float out, theme::Color color) {
+        const Rect r{middle.x - out, middle.y - out, middle.width + 2 * out, middle.height + 2 * out};
+        b.shapeOnScreen({r.x, r.y, r.width, 1}, 0.0f, color);
+        b.shapeOnScreen({r.x, r.y + r.height - 1, r.width, 1}, 0.0f, color);
+        b.shapeOnScreen({r.x, r.y, 1, r.height}, 0.0f, color);
+        b.shapeOnScreen({r.x + r.width - 1, r.y, 1, r.height}, 0.0f, color);
+    };
+    frame(1, {1, 1, 1, 1});
+    frame(2, {0, 0, 0, 1});
+    const float line = top + lens;
+    b.shapeOnScreen({left + 2, line + 10, 20, 20}, 6, theme::outline);
+    b.shapeOnScreen({left + 3, line + 11, 18, 18}, 5, state.pixels[state.pixels.size() / 2]);
+    b.label({left + 30, line, lens - 30, foot}, state.code, text(theme::weightBold, theme::onSurface), 1.0f, true);
+    return std::move(b.scene);
 }

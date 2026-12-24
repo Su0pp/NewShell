@@ -14,4 +14,5 @@ public:
     virtual void pointerScrolled(int steps) = 0;   // wheel notches, positive downwards
     virtual void pointerLeft() = 0;
     virtual bool overClickable() const = 0;
+    virtual bool hidesCursor() const { return false; }
 };

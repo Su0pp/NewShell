@@ -1,5 +1,7 @@
 #include "panel.hpp"
 
+#include <sys/statvfs.h>
+
 #include <wayland-egl.h>
 
 #include <algorithm>
@@ -70,8 +72,7 @@ Panel::Panel(App& app, wl_output* output, std::string outputName)
     user_ = sys::userName();
     uptime_ = sys::uptimeText();
     uptimeRead_ = std::chrono::steady_clock::now();
-    backlight_ = sys::readBacklight();
-    brightness_ = backlight_.value;
+    app_.lookAtBrightness();
     slide_.setTarget(1.0f);
     wl_surface_commit(surface_);
 }
@@ -81,7 +82,6 @@ Panel::~Panel() {
     if (Bluetooth* bluetooth = app_.bluetooth()) bluetooth->setScanning(false);
     if (Wifi* wifi = app_.wifi()) wifi->setWatching(false);
     closePrompt();
-    flushBrightness();
     if (grab_) hyprland_focus_grab_v1_destroy(grab_);
     if (frame_) wl_callback_destroy(frame_);
     if (eglSurface_ != EGL_NO_SURFACE) app_.egl().destroySurface(eglSurface_);
@@ -113,7 +113,6 @@ void Panel::close() {
         if (bluetooth->state().prompt.kind != BluetoothState::Prompt::Kind::None) bluetooth->answer(false);
     }
     if (Wifi* wifi = app_.wifi()) wifi->setWatching(false);
-    flushBrightness();
     if (grab_) {
         hyprland_focus_grab_v1_destroy(grab_);
         grab_ = nullptr;
@@ -416,8 +415,10 @@ HubState Panel::gather() {
     state.user = user_;
     state.uptime = uptime_;
     state.audio = &app_.audio().state();
-    state.backlight = backlight_.available;
-    state.brightness = brightness_;
+    if (const std::optional<float> level = app_.brightness(outputName_)) {
+        state.backlight = true;
+        state.brightness = *level;
+    }
     if (const Bluetooth* bluetooth = app_.bluetooth()) state.bluetooth = bluetooth->state();
     state.bluetoothScroll = bluetoothScroll_;
     // A new question starts with an empty field.
@@ -429,6 +430,19 @@ HubState Panel::gather() {
     }
     state.bluetoothTyped = btTyped_;
     if (const Wifi* wifi = app_.wifi()) state.wifi = wifi->state();
+    if (const Links* links = app_.links()) state.links = links->state();
+    if (const Drives* drives = app_.drives()) {
+        const auto& volumes = drives->volumes();
+        for (std::size_t i = 0; i < volumes.size(); ++i) {
+            HubState::DriveRow row{volumes[i], driveSize(volumes[i].size), i + 1 == volumes.size() || volumes[i + 1].drive != volumes[i].drive};
+            struct statvfs space {};
+            if (volumes[i].busy) row.detail = "Working\u2026 do not unplug it";
+            else if (volumes[i].locked) row.detail += " \u00b7 encrypted";
+            else if (!volumes[i].mount.empty() && statvfs(volumes[i].mount.c_str(), &space) == 0)
+                row.detail = driveSize(static_cast<std::uint64_t>(space.f_bavail) * space.f_frsize) + " free of " + row.detail;
+            state.drives.push_back(std::move(row));
+        }
+    }
     state.wifiScroll = wifiScroll_;
     state.wifiPage = subpageIsWifi_;
     state.prompt = promptView();
@@ -448,7 +462,7 @@ HubState Panel::gather() {
         state.lyric = lyrics->view(state.media.kaiku, state.media.position, state.media.playing);
     }
 
-    tiles_[0].setTarget(state.wifi.available && state.wifi.enabled ? 1.0f : 0.0f);
+    tiles_[0].setTarget((state.wifi.available && state.wifi.enabled) || state.links.wired() ? 1.0f : 0.0f);
     tiles_[1].setTarget(state.bluetooth.available && state.bluetooth.powered ? 1.0f : 0.0f);
     tiles_[2].setTarget(state.dnd ? 1.0f : 0.0f);
     tiles_[3].setTarget(state.night ? 1.0f : 0.0f);
@@ -622,7 +636,6 @@ void Panel::pointerButton(bool pressed) {
         dragSlider();
         const std::optional<float> seek = sliderFraction({ControlKind::Seek});
         const Control clicked = ui_.release();
-        flushBrightness();
         activate(clicked, seek);
     }
     requestRedraw();
@@ -639,8 +652,7 @@ void Panel::pointerScrolled(int steps) {
     if (!open_) return;
     const Control& over = ui_.hovered();
     if (over.kind == ControlKind::Level && over.id == "bright") {
-        setBrightness(brightness_ - static_cast<float>(steps) * 0.05f);
-        flushBrightness();
+        setBrightness(app_.brightness(outputName_).value_or(0) - static_cast<float>(steps) * 0.05f);
         requestRedraw();
         return;
     }
@@ -664,7 +676,7 @@ void Panel::pointerScrolled(int steps) {
         }
         return;
     }
-    const bool onNetworks = over.kind == ControlKind::WifiList || over.kind == ControlKind::WifiNetwork ||
+    const bool onNetworks = over.kind == ControlKind::WifiList || over.kind == ControlKind::WifiNetwork || over.kind == ControlKind::NetLink ||
                             over.kind == ControlKind::WifiDisconnect ||
                             over.kind == ControlKind::WifiForget || over.kind == ControlKind::WifiField;
     if (onWifiPage_ && onNetworks) {
@@ -710,25 +722,7 @@ void Panel::dragSlider() {
     }
 }
 
-// Brightness is set by a program, so while dragging it is written at most every
-// so often and once more at the end.
-void Panel::setBrightness(float value) {
-    brightness_ = std::clamp(value, 0.0f, 1.0f);
-    brightnessPending_ = true;
-    const auto now = std::chrono::steady_clock::now();
-    if (now - brightnessWritten_ >= 60ms) flushBrightness();
-}
-
-void Panel::flushBrightness() {
-    if (!brightnessPending_) return;
-    brightnessPending_ = false;
-    brightnessWritten_ = std::chrono::steady_clock::now();
-    // The program only hears of whole percents, and only of changes.
-    const int percent = static_cast<int>(std::lround(std::max(brightness_, 0.01f) * 100));
-    if (percent == brightnessSent_) return;
-    brightnessSent_ = percent;
-    sys::setBacklight(brightness_);
-}
+void Panel::setBrightness(float value) { app_.setBrightness(outputName_, value); }
 
 void Panel::activate(const Control& clicked, std::optional<float> seek) {
     Bluetooth* bluetooth = app_.bluetooth();
@@ -737,6 +731,7 @@ void Panel::activate(const Control& clicked, std::optional<float> seek) {
         case ControlKind::Mute:
             if (const auto target = audioTarget(clicked)) app_.audio().toggleMute(*target);
             break;
+        case ControlKind::HubSettings: app_.defer([&app = app_] { app.openSettings(); }); break;
         case ControlKind::HubWallpaper: app_.openSwitcher(outputName_); break;
         case ControlKind::HubLock:
             close();
@@ -754,7 +749,8 @@ void Panel::activate(const Control& clicked, std::optional<float> seek) {
             break;
         case ControlKind::Tile:
             if (clicked.id == "bluetooth") showPage(Page::Bluetooth);
-            if (clicked.id == "wifi" && app_.wifi() && app_.wifi()->state().available) showPage(Page::Wifi);
+            if (clicked.id == "wifi" && ((app_.wifi() && app_.wifi()->state().available) || (app_.links() && !app_.links()->state().links.empty())))
+                showPage(Page::Wifi);
             if (clicked.id == "dnd") app_.setDnd(!app_.dnd());
             if (clicked.id == "night") app_.toggleNight();
             if (clicked.id == "game") app_.toggleGameMode(false);
@@ -783,13 +779,24 @@ void Panel::activate(const Control& clicked, std::optional<float> seek) {
                         prompt_.ssid = network.ssid;
                         // The card goes to the top, where there is room for it.
                         for (std::size_t i = 0; i < state.networks.size(); ++i)
-                            if (state.networks[i].ssid == network.ssid) wifiScroll_ = static_cast<int>(i);
+                            if (state.networks[i].ssid == network.ssid)
+                                wifiScroll_ = static_cast<int>(i + (app_.links() ? app_.links()->state().links.size() : 0));
                     } else {
                         closePrompt();
                         wifi->connectTo(network.ssid, {});
                     }
                 }
             }
+            break;
+        case ControlKind::NetLink:
+            closePrompt();
+            if (Links* links = app_.links()) links->toggle(clicked.id);
+            break;
+        case ControlKind::DriveOpen:
+            if (Drives* drives = app_.drives()) drives->open(clicked.id);
+            break;
+        case ControlKind::DriveEject:
+            if (Drives* drives = app_.drives()) drives->eject(clicked.id);
             break;
         case ControlKind::WifiDisconnect:
             if (Wifi* wifi = app_.wifi()) wifi->disconnect();

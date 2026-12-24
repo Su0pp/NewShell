@@ -3,6 +3,8 @@
 #include <fcntl.h>
 #include <signal.h>
 #include <spawn.h>
+#include <sys/socket.h>
+#include <sys/un.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -56,7 +58,7 @@ std::string trimmed(const std::string& text) {
 
 }  // namespace
 
-Lyrics::Lyrics() { installed_ = installed("kaiku"); }
+Lyrics::Lyrics() = default;
 
 Lyrics::~Lyrics() {
     stop(lyricsWatcher_);
@@ -83,9 +85,38 @@ bool Lyrics::setRunning(bool running) {
     return had;
 }
 
+int Lyrics::askFlatpak(const char* what) {
+    const char* runtime = std::getenv("XDG_RUNTIME_DIR");
+    if (!runtime || !*runtime) return -1;
+    const std::string path = std::string(runtime) + "/app/io.github.su0pp.Kaiku/kaiku-ctl";
+    sockaddr_un address{};
+    address.sun_family = AF_UNIX;
+    if (path.size() >= sizeof address.sun_path) return -1;
+    std::memcpy(address.sun_path, path.c_str(), path.size() + 1);
+    const int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+    if (fd < 0) return -1;
+    const std::string request = Json{{"ctl", "watch"}, {"args", {what}}}.dump() + "\n";
+    if (connect(fd, reinterpret_cast<const sockaddr*>(&address), sizeof address) != 0 ||
+        send(fd, request.data(), request.size(), MSG_NOSIGNAL) != static_cast<ssize_t>(request.size())) {
+        close(fd);  // nobody there: a socket is left behind when Kaiku crashes
+        return -1;
+    }
+    return fd;
+}
+
 void Lyrics::start(Watcher& watcher) {
     watcher.restartAt.reset();
-    if (!installed_ || !running_ || watcher.child >= 0) return;
+    if (!running_ || watcher.pipe >= 0) return;
+    if (const int fd = askFlatpak(watcher.what); fd >= 0) {
+        watcher.pipe = fd;
+        return;
+    }
+    if (!installed("kaiku")) {
+        // The Flatpak may have its player on the bus before its socket.
+        watcher.restartAt = Clock::now() + std::min(retry * (1 << std::min(watcher.failures, 4)), retryLongest);
+        ++watcher.failures;
+        return;
+    }
     int ends[2] = {-1, -1};
     if (pipe2(ends, O_CLOEXEC) != 0) {
         watcher.restartAt = Clock::now() + retry;
@@ -211,11 +242,12 @@ bool Lyrics::drain(Watcher& watcher, bool lyrics) {
 
 namespace {
 // The words of a timed line joined the way they are shown, and where the sung ones end.
+// `line` is the whole line: words that make it up as they are get no spaces between them (Japanese).
 std::string joinedWords(const std::vector<std::pair<double, std::string>>& words, int sung,
-                        std::size_t& litBytes) {
-    const bool spaces = std::ranges::any_of(words, [](const auto& word) {
-        return std::ranges::any_of(word.second, [](unsigned char c) { return std::isspace(c); });
-    });
+                        std::size_t& litBytes, const std::string& line) {
+    std::string whole;
+    for (const auto& word : words) whole += word.second;
+    const bool spaces = trimmed(whole) == trimmed(line) || std::ranges::any_of(whole, [](unsigned char c) { return std::isspace(c); });
     std::string text;
     litBytes = 0;
     for (std::size_t i = 0; i < words.size(); ++i) {
@@ -248,6 +280,8 @@ bool Lyrics::parseLyrics(const std::string& text) {
             line.t = numberOf(item, "t");
             if (const auto words = item.find("text"); words != item.end() && words->is_string())
                 line.text = words->get<std::string>();
+            if (const auto roman = item.find("roman"); roman != item.end() && roman->is_string())
+                line.roman = trimmed(roman->get<std::string>());
             if (const auto list = item.find("words"); list != item.end() && list->is_array()) {
                 for (const Json& entry : *list) {
                     if (!entry.is_object()) continue;
@@ -255,8 +289,15 @@ bool Lyrics::parseLyrics(const std::string& text) {
                     word.t = numberOf(entry, "t");
                     if (const auto t = entry.find("text"); t != entry.end() && t->is_string())
                         word.text = t->get<std::string>();
+                    if (const auto roman = entry.find("roman"); roman != entry.end() && roman->is_string())
+                        word.roman = roman->get<std::string>();
                     line.words.push_back(std::move(word));
                 }
+            }
+            if (!line.roman.empty()) {
+                std::string whole;
+                for (const Word& word : line.words) whole += word.roman;
+                line.romanTimed = whole.starts_with(line.roman) && trimmed(whole) == line.roman;
             }
             lines.push_back(std::move(line));
         }
@@ -274,11 +315,12 @@ bool Lyrics::parseLyrics(const std::string& text) {
             std::vector<std::pair<double, std::string>> words;
             for (const Word& word : line.words) words.emplace_back(word.t, word.text);
             std::size_t unused = 0;
-            shown = joinedWords(words, -1, unused);
+            shown = joinedWords(words, -1, unused, line.text);
         } else {
             shown = trimmed(line.text);
         }
         snapshot->text.push_back(std::move(shown));
+        snapshot->roman.push_back(line.roman);
         snapshot->time.push_back(line.t);
     }
     snapshot_ = std::move(snapshot);
@@ -336,7 +378,12 @@ LyricView Lyrics::view(bool active, double position, bool playing) {
         std::vector<std::pair<double, std::string>> words;
         for (const Word& word : line.words) words.emplace_back(word.t, word.text);
         view.wordLit = true;
-        view.text = joinedWords(words, word_, view.litBytes);
+        view.text = joinedWords(words, word_, view.litBytes, line.text);
+        if (line.romanTimed) {
+            for (int i = 0; i <= word_ && i < static_cast<int>(line.words.size()); ++i)
+                view.romanLitBytes += line.words[static_cast<std::size_t>(i)].roman.size();
+            view.romanLitBytes = std::min(view.romanLitBytes, line.roman.size());
+        }
     } else {
         view.text = trimmed(line.text);
     }

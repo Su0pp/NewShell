@@ -29,6 +29,8 @@ public:
     std::vector<Client> clients(bool detailed = false) const override;
     std::vector<Space> spaces() const override;
     std::vector<Screen> screens() const override;
+    std::vector<Output> outputs() const override;
+    void reloadConfig() const override;
     bool moveClient(const std::string& address, const std::string& selector) const override;
     bool closeClient(const std::string& address) const override;
     bool focusClient(const std::string& address) const override;

@@ -170,7 +170,9 @@ bool Hyprland::handleEvents() {
             pending_.append(buffer, static_cast<std::size_t>(size));
             std::size_t end;
             while ((end = pending_.find('\n')) != std::string::npos) {
-                change = std::max(change, classify(std::string_view(pending_).substr(0, end)));
+                const std::string_view event = std::string_view(pending_).substr(0, end);
+                if (event.starts_with("configreloaded")) reloaded_ = true;
+                change = std::max(change, classify(event));
                 pending_.erase(0, end + 1);
             }
         } else if (size < 0 && errno == EINTR) {
@@ -436,6 +438,39 @@ std::vector<WindowManager::Space> Hyprland::spaces() const {
         std::fprintf(stderr, "could not list the workspaces: %s\n", error.what());
     }
     return list;
+}
+
+std::vector<WindowManager::Output> Hyprland::outputs() const {
+    std::vector<Output> list;
+    try {
+        for (const Json& monitor : Json::parse(request("j/monitors all"))) {
+            if (!monitor.contains("name") || !monitor.at("name").is_string()) continue;
+            Output output;
+            output.name = monitor.at("name").get<std::string>();
+            output.on = !monitor.value("disabled", false);
+            output.width = monitor.value("width", 0);
+            output.height = monitor.value("height", 0);
+            output.refresh = static_cast<int>(std::lround(monitor.value("refreshRate", 0.0) * 1000));
+            output.x = monitor.value("x", 0);
+            output.y = monitor.value("y", 0);
+            output.transform = std::clamp(monitor.value("transform", 0), 0, 7);
+            output.scale = monitor.value("scale", 1.0);
+            if (output.scale < 0.1) output.scale = 1;
+            list.push_back(std::move(output));
+        }
+    } catch (const std::exception& error) {
+        std::fprintf(stderr, "displays: could not list the monitors: %s\n", error.what());
+        return {};
+    }
+    return list;
+}
+
+void Hyprland::reloadConfig() const {
+    try {
+        request("/reload");
+    } catch (const std::exception& error) {
+        std::fprintf(stderr, "displays: could not have the config read: %s\n", error.what());
+    }
 }
 
 std::vector<WindowManager::Screen> Hyprland::screens() const {

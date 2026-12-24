@@ -21,6 +21,7 @@
 #include "app.hpp"
 #include "backup.hpp"
 #include "emoji.hpp"
+#include "colour.hpp"
 #include "system.hpp"
 
 namespace {
@@ -136,6 +137,7 @@ void LauncherPrefs::reload() {
     usage_.clear();
     answers_.clear();
     emoji_.clear();
+    colours_.clear();
     read();
 }
 
@@ -153,6 +155,8 @@ void LauncherPrefs::read() {
         list("favorites", favorites_);
         list("hidden", hidden_);
         list("emoji", emoji_);
+        list("colours", colours_);
+        if (colours_.size() > 24) colours_.resize(24);
         if (emoji_.size() > 24) emoji_.resize(24);
         if (json.contains("calc") && json.at("calc").is_array()) {
             for (const Json& item : json.at("calc")) {
@@ -182,6 +186,7 @@ void LauncherPrefs::save() const {
     for (const Answer& answer : answers_) calc.push_back({{"expr", answer.expression}, {"text", answer.text}, {"t", answer.when}});
     json["calc"] = calc;
     json["emoji"] = emoji_;
+    json["colours"] = colours_;
     std::error_code error;
     fs::create_directories(fs::path(file_).parent_path(), error);
     const std::string temporary = file_ + ".tmp";
@@ -205,6 +210,13 @@ void LauncherPrefs::recordEmoji(const std::string& text) {
     std::erase(emoji_, text);
     emoji_.insert(emoji_.begin(), text);
     if (emoji_.size() > 24) emoji_.resize(24);
+    save();
+}
+
+void LauncherPrefs::recordColour(const std::string& hex) {
+    std::erase(colours_, hex);
+    colours_.insert(colours_.begin(), hex);
+    if (colours_.size() > 24) colours_.resize(24);
     save();
 }
 
@@ -374,6 +386,7 @@ std::vector<Launcher::Action> Launcher::actions() const {
         app_.recording() ? Action{"stoprecord", "Stop recording", "stop recording screen record video", "\U000F04DB", false}
                          : Action{"record", "Record the screen", "record screen recording video capture screencast", "\U000F044A", false},
         {"clipboard", "Clipboard history", "clipboard history copied paste", glyphCopy, false},
+        {"settings", "Settings", "settings window preferences options monitors displays resolution", "\U000F0493", false},
         {"wallpaper", "Change wallpaper", "wallpaper background switcher", glyphImageOutline, false},
         {"night", night ? "Turn night mode off" : "Turn night mode on", "night mode blue light warm", glyphNight, false},
         {"dnd", dnd ? "Turn do not disturb off" : "Turn do not disturb on",
@@ -415,6 +428,7 @@ void Launcher::rank(const std::string& query) {
         {":backup", "Save your setup to a file, or put a saved one back (settings, favourites, muted apps, wallpapers)", ":backup "},
         {":calc", "The calculator's recent answers (also :history)", ":calc "},
         {":clip", "Clipboard history: text after it filters; Enter copies the entry again", ":clip "},
+        {":colors", "Pick a colour from the screen, or copy an earlier one; :colors #7aa2f7 writes it in the other formats", ":colors "},
         {":emoji", "Emoji and symbols: text after it searches by name; Enter copies one (also :symbols for symbols alone)", ":emoji "},
         {":fill pattern", "Words that fit blanks, like :fill ra__g_r (_ or ? is a blank)", ":fill "},
         {":hidden", "Hidden apps: text after it filters; right-click an app to unhide it", ":hidden "},
@@ -719,6 +733,45 @@ void Launcher::rank(const std::string& query) {
         }
         if (rows_.empty()) empty_ = "No setting matches “" + filter + "”";
         else footer_ = "\u2190 \u2192 change the selected one (Shift: ten steps)  \u00b7  Enter or a click on the number types one  \u00b7  Delete resets it";
+        return;
+    }
+    // ":colors": the picker, the colours picked before, and one typed in the other formats.
+    if (isPage({":colors", ":color", ":colours", ":colour", ":pick"})) {
+        const std::size_t space = query.find(' ');
+        const std::string filter = space == std::string::npos ? "" : trimmed(query.substr(space));
+        const int format = Settings::get().colorFormat();
+        const auto add = [&](const Colour& colour, const std::string& written, const std::string& subtitle, const std::string& section) {
+            Row row;
+            row.what = Row::Do::Copy;
+            row.text = written;
+            row.view.kind = LauncherRow::Kind::Action;
+            row.view.section = section;
+            row.view.swatch = theme::Color{static_cast<float>(colour.r) / 255.0f, static_cast<float>(colour.g) / 255.0f, static_cast<float>(colour.b) / 255.0f, 1.0f};
+            row.view.title = written;
+            row.view.subtitle = subtitle;
+            rows_.push_back(std::move(row));
+        };
+        if (!filter.empty()) {
+            if (const std::optional<Colour> colour = Colour::parse(filter)) {
+                add(*colour, colour->hex(), "Hex", "Enter copies");
+                add(*colour, colour->rgb(), "RGB", "");
+                add(*colour, colour->hsl(), "HSL", "");
+            } else {
+                empty_ = "Type a colour like #7aa2f7 or rgb(122, 162, 247)";
+            }
+            return;
+        }
+        Row pick;
+        pick.what = Row::Do::Pick;
+        pick.view.kind = LauncherRow::Kind::Action;
+        pick.view.glyph = "\U000F020A";
+        pick.view.title = "Pick a colour";
+        pick.view.subtitle = "From anywhere on the screen";
+        rows_.push_back(std::move(pick));
+        for (const std::string& hex : prefs_.colours())
+            if (const std::optional<Colour> colour = Colour::parse(hex))
+                add(*colour, colour->written(format), format == 0 ? colour->rgb() + " \u00b7 " + colour->hsl() : colour->hex(),
+                    rows_.size() == 1 ? "Picked before \u00b7 Enter copies" : "");
         return;
     }
     // ":emoji": emoji and symbols, found by name; ":symbols" only the symbols.
@@ -1055,6 +1108,7 @@ void Launcher::runAction(const std::string& key) {
     else if (key == "screenshot") app_.defer([&app = app_] { app.openCapture(); });
     else if (key == "record") app_.defer([&app = app_] { app.openCapture(true); });
     else if (key == "stoprecord") app_.stopRecording();
+    else if (key == "settings") app_.defer([&app = app_] { app.openSettings(); });
     else if (key == "wallpaper") app_.defer([&app = app_, name = outputName_] { app.openSwitcher(name); });
     else if (key == "night") app_.toggleNight();
     else if (key == "dnd") app_.setDnd(!app_.dnd());
@@ -1224,6 +1278,7 @@ void Launcher::launch(int index) {
             launchCommand({"wl-copy", "--", row.text});
             break;
         case Row::Do::Clip: copyClip(row); break;
+        case Row::Do::Pick: app_.defer([&app = app_] { app.openPicker(); }); break;
         case Row::Do::Emoji:
             prefs_.recordEmoji(row.text);
             launchCommand({"wl-copy", "--", row.view.glyph});  // in the chosen skin tone

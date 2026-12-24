@@ -33,16 +33,19 @@ picker, a screenshot tool and a handful of small helpers.
 - Calendar with ISO week numbers, and a weather chip that opens a six-day forecast with hourly detail
   ([Open-Meteo](https://open-meteo.com), no account or key).
 - Media popup: large cover, player switcher, seek bar, shuffle and repeat, and a scrolling lyrics column
-  with per-word highlighting when the player provides timed lyrics.
+  with per-word highlighting when the player provides timed lyrics. Scroll it to read ahead; *Resync* goes back
+  to the line being sung. Lyrics in other scripts get a romanized line under each line when Kaiku has one,
+  highlighted word by word too.
 - Audio popup: output and input devices, per-app volume with icons.
 - Battery popup: charge, time left, health, power profiles (power-profiles-daemon), and the batteries of
   mice, headsets and controllers.
 
 **Control centre** (a side panel)
 - Uptime, lock, wallpapers and a power menu (log out, restart, power off).
-- Volume and brightness sliders; tiles for Wi-Fi, Bluetooth, Do Not Disturb, night mode, game mode and
+- Volume and brightness sliders (laptop panels, and monitors over DDC/CI); tiles for Wi-Fi, Bluetooth, Do Not Disturb, night mode, game mode and
   caffeine.
-- Wi-Fi through NetworkManager: scanning, connecting, passwords, forgetting networks.
+- Wi-Fi through NetworkManager: scanning, connecting, passwords, forgetting networks. Cables and VPNs are on the same page.
+- USB sticks and memory cards: open them, and eject them safely. A notification appears when one is plugged in.
 - Bluetooth through BlueZ: scanning, pairing (including PIN, passkey and code confirmation), battery levels.
 - A system monitor card (CPU, memory and GPU load and temperature, with graphs).
 - A player card and the notification list.
@@ -64,6 +67,12 @@ picker, a screenshot tool and a handful of small helpers.
 - Every window at a glance with live previews (Hyprland), search, Alt+Tab-style cycling, dragging windows
   between workspaces and closing them.
 
+**Settings window**
+- Every setting on a page of its own part, with a search over all of them. It opens from the gear in the
+  control centre, the launcher or a key.
+- Monitors: arrange them by dragging, and set resolution, refresh rate, scale and rotation. A new setup goes
+  back by itself after 15 seconds unless you keep it.
+
 **Lock screen**
 - `ext-session-lock-v1` with PAM, the blurred wallpaper, clock, weather, a player card with lyrics,
   notifications that arrived while locked, and power buttons. Locks on `loginctl lock-session`, the lid and
@@ -84,8 +93,13 @@ picker, a screenshot tool and a handful of small helpers.
 **And also**
 - On-screen displays for volume, Caps/Num Lock and devices that connect.
 - Night mode, by hand or from sunset to sunrise for your location.
-- Game mode: turns on for fullscreen windows, freezes moving wallpapers, stops the visualizer, removes
-  animations and holds notifications until you are done.
+- Game mode: turns on for fullscreen windows, and for games started from
+  [Pelihalli](https://github.com/Su0pp/Pelihalli) also in a window. It freezes moving wallpapers, stops the
+  visualizer, removes animations and holds notifications until you are done.
+- A colour picker with a magnifier, which copies `#rrggbb`, `rgb()` or `hsl()` and remembers earlier colours.
+- Password prompts: the session's polkit agent, for programs that need administrator rights.
+- Idle handling: the screens dim, lock and switch off, and the computer sleeps, each after its own time.
+  Videos, games, recordings and programs that ask to stay awake hold it.
 - Caffeine: keeps the screen from dimming, locking or sleeping.
 - Backup and restore of your setup to one JSON file.
 
@@ -125,21 +139,23 @@ Everything here is optional; a feature whose program is missing is hidden or say
 | Program | For |
 |---|---|
 | `pipewire-pulse` (or PulseAudio) | volume control |
-| `networkmanager` | the Wi-Fi tile and page |
+| `networkmanager` | the network tile and page (Wi-Fi, cables, VPNs) |
 | `bluez` | the Bluetooth tile and page |
 | `power-profiles-daemon` | power profiles in the battery popup |
 | `cava` | the visualizer |
 | `wl-clipboard` | clipboard history, copying results and screenshots |
 | `xdg-utils` | web search from the launcher |
 | `wtype` | typing a picked emoji into the window (without it, the emoji is only copied) |
-| `brightnessctl` | the brightness slider |
+| `brightnessctl` | the brightness slider on a laptop |
+| `ddcutil` | permission to set a monitor's brightness (see below) |
+| `udisks2` | USB sticks and memory cards |
 | `hyprpaper` (Hyprland) or `swaybg` (niri) | still wallpapers |
 | `mpvpaper`, `awww` (or `swww`), `ffmpeg` | video and GIF wallpapers, and their thumbnails |
 | `hyprsunset` (Hyprland) or `gammastep` (niri) | night mode |
 | `wf-recorder`, `wl-screenrec` or `gpu-screen-recorder` | screen recording |
 | `tesseract` and its language data | reading text from screenshots |
 | `words` | dictionary for the launcher's word tools |
-| `hypridle` (or another idle daemon) | locking when idle |
+| `polkit` | password prompts |
 
 ### Fonts
 
@@ -176,26 +192,32 @@ starts one.
 
 ### Hyprland
 
-In `~/.config/hypr/hyprland.conf`:
+In `~/.config/hypr/hyprland.lua` (Hyprland 0.55 or later; switching workspaces uses its Lua dispatchers):
 
-```ini
-exec-once = NewShell
+```lua
+hl.on("hyprland.start", function()
+    hl.exec_cmd("NewShell")
+end)
 
-bind = SUPER, SPACE, exec, NewShell toggle launcher
-bind = SUPER, TAB, exec, NewShell toggle overview
-bind = SUPER, V, exec, NewShell toggle clipboard
-bind = SUPER, PERIOD, exec, NewShell toggle emoji
-bind = SUPER, W, exec, NewShell toggle wallpapers
-bind = SUPER, L, exec, NewShell lock
-bind = , Print, exec, NewShell toggle screenshot
-bind = SUPER SHIFT, R, exec, NewShell toggle recording
-bind = SUPER, G, exec, NewShell toggle game-mode
+hl.bind("SUPER + SPACE", hl.dsp.exec_cmd("NewShell toggle launcher"))
+hl.bind("SUPER + TAB", hl.dsp.exec_cmd("NewShell toggle overview"))
+hl.bind("SUPER + V", hl.dsp.exec_cmd("NewShell toggle clipboard"))
+hl.bind("SUPER + PERIOD", hl.dsp.exec_cmd("NewShell toggle emoji"))
+hl.bind("SUPER + SHIFT + C", hl.dsp.exec_cmd("NewShell pick color"))
+hl.bind("XF86MonBrightnessUp", hl.dsp.exec_cmd("NewShell brightness up"))
+hl.bind("XF86MonBrightnessDown", hl.dsp.exec_cmd("NewShell brightness down"))
+hl.bind("SUPER + W", hl.dsp.exec_cmd("NewShell toggle wallpapers"))
+hl.bind("SUPER + I", hl.dsp.exec_cmd("NewShell toggle settings"))
+hl.bind("SUPER + L", hl.dsp.exec_cmd("NewShell lock"))
+hl.bind("Print", hl.dsp.exec_cmd("NewShell toggle screenshot"))
+hl.bind("SUPER + SHIFT + R", hl.dsp.exec_cmd("NewShell toggle recording"))
+hl.bind("SUPER + G", hl.dsp.exec_cmd("NewShell toggle game-mode"))
 
-# Keep the screenshot overlay out of the picture it takes.
-layerrule = noanim, capture
+-- Keep the screenshot overlay out of the picture it takes.
+hl.layer_rule({ match = { namespace = "capture" }, no_anim = true })
+-- The settings window floats instead of being tiled.
+hl.window_rule({ match = { class = "newshell-settings" }, float = true })
 ```
-
-Switching workspaces uses Hyprland's Lua dispatchers, so it needs a Lua Hyprland config.
 
 ### niri
 
@@ -209,7 +231,11 @@ binds {
     Mod+Tab { spawn "NewShell" "toggle" "overview"; }
     Mod+V { spawn "NewShell" "toggle" "clipboard"; }
     Mod+Period { spawn "NewShell" "toggle" "emoji"; }
+    Mod+Shift+C { spawn "NewShell" "pick" "color"; }
+    XF86MonBrightnessUp { spawn "NewShell" "brightness" "up"; }
+    XF86MonBrightnessDown { spawn "NewShell" "brightness" "down"; }
     Mod+W { spawn "NewShell" "toggle" "wallpapers"; }
+    Mod+I { spawn "NewShell" "toggle" "settings"; }
     Mod+L { spawn "NewShell" "lock"; }
     Print { spawn "NewShell" "toggle" "screenshot"; }
     Mod+Shift+R { spawn "NewShell" "toggle" "recording"; }
@@ -220,16 +246,53 @@ binds {
 On niri, the overview shows app icons instead of live window previews (niri has no protocol for capturing a
 single window), still wallpapers go through `swaybg`, and night mode uses `gammastep`.
 
-### Locking when idle
+### Password prompts
 
-The lock screen reacts to logind, so an idle daemon only has to ask logind. With hypridle:
+NewShell is a polkit agent, and a session can only have one. Take `hyprpolkitagent`, `polkit-gnome` or
+`polkit-kde-agent` out of your autostart. The log says `password prompts: ready` when it is in charge.
 
-```ini
-general {
-    lock_cmd = loginctl lock-session
-    before_sleep_cmd = loginctl lock-session
-}
-```
+### Idle, locking and sleep
+
+By default the screens dim after 10 minutes, lock after 15 and switch off after 20, or 5 minutes after
+locking. Sleep is off. Change the times in the settings window, under *Power and games*; 0 turns one off.
+
+If `hypridle` or `swayidle` is running, NewShell leaves all of this to it, so take it out of your autostart
+to use this instead. The compositor needs `ext-idle-notify-v1`, and `wlr-output-power-management-v1` for the
+screens (Hyprland and niri have both).
+
+**Sleep with an NVIDIA card:** try `systemctl suspend` by hand before you turn it on. If windows come back
+corrupted or the screen stays black, the driver is not saving its video memory:
+
+- Drivers from 595 on, with the open kernel modules: set `NVreg_UseKernelSuspendNotifiers=1`.
+- Older drivers, or the proprietary modules: set `NVreg_PreserveVideoMemoryAllocations=1` and
+  `NVreg_TemporaryFilePath=/var/tmp`, and enable `nvidia-suspend.service` and `nvidia-resume.service`.
+
+These are options of the `nvidia` module, set in a file in `/etc/modprobe.d`. `/proc/driver/nvidia/params`
+shows what is in use.
+
+### Monitor brightness
+
+A monitor on a cable is set over DDC/CI, through `/dev/i2c-*`. NewShell speaks to it directly, but needs the
+`i2c-dev` module and permission. The `ddcutil` package sets up both: install it and restart the computer. DDC/CI
+may also have to be switched on in the monitor's own menu. The log lines that start with `brightness:` say what
+was found.
+
+### Monitors
+
+The *Displays* page of the settings window needs `wlr-output-management`, which Hyprland, niri and sway have. A
+setup you keep is remembered for that set of monitors, and put back when the shell starts, when the same
+monitors are connected again and after Hyprland or niri has read its config again. It therefore wins over the
+monitor lines in the compositor's config; *Forget* on that page gives those the say again,
+on Hyprland at once and on niri when it next reads its config.
+
+The settings window is an ordinary window with the class `newshell-settings`, for a rule that makes it float.
+
+### VPNs
+
+The network page lists the VPNs NetworkManager knows. Add them with `nm-connection-editor` or `nmcli`, and save
+the password there: NewShell does not ask for VPN passwords.
+
+### The lock screen's password
 
 The password is checked with PAM, using the first of `newshell`, `system-auth` and `login` in `/etc/pam.d`.
 To use a service of its own, create `/etc/pam.d/newshell`:
@@ -253,8 +316,12 @@ A running shell is controlled with `NewShell <command>`:
 | `NewShell toggle screenshot` | opens or closes the screenshot overlay |
 | `NewShell toggle recording` | starts or stops recording the screen |
 | `NewShell toggle wallpapers` | opens the wallpaper switcher |
+| `NewShell toggle settings` | opens the settings window, or closes it when it has the keyboard |
 | `NewShell toggle game-mode` | switches game mode on or off |
+| `NewShell game-mode hold <pid>` | keeps game mode on while that program runs, for game launchers |
 | `NewShell toggle caffeine` | keeps the screen awake, or stops |
+| `NewShell pick color` | picks a colour from the screen |
+| `NewShell brightness up`, `NewShell brightness down` | changes the brightness by 5% |
 | `NewShell lock` | locks the screen |
 | `NewShell backup [file]` | saves your setup to a JSON file |
 | `NewShell restore <file>` | puts a saved setup back |
@@ -265,8 +332,9 @@ The command exits with status 1 when no shell is running.
 
 ## Configuration
 
-Most things are set in the launcher: type `:settings`, filter by typing, and change values with the arrows,
-the mouse, or by clicking a number to type it. Changes apply at once.
+Everything is set in the settings window (`NewShell toggle settings`, or the gear in the control centre). Type to
+search, and click a number to type another. Changes apply at once. The same settings are on the launcher's
+`:settings` page.
 
 Other launcher pages:
 
@@ -275,6 +343,7 @@ Other launcher pages:
 | `:location Helsinki` | sets your location (by name or as `lat lon`) for night mode and the weather |
 | `:clip` | clipboard history |
 | `:emoji smile`, `:symbols arrow` | emoji and symbols; Enter copies one |
+| `:colors`, `:colors #7aa2f7` | the colour picker and earlier colours; a colour in other formats |
 | `:backup` | saves and restores backups |
 | `:calc` | recent calculator answers |
 | `:hidden` | apps you have hidden |
@@ -289,6 +358,7 @@ live in `src/theme.hpp` and `src/config.hpp`.
 | Path | Holds |
 |---|---|
 | `~/.local/state/newshell/settings.json` | settings that differ from the defaults |
+| `~/.local/state/newshell/displays.json` | the monitor setups you kept |
 | `~/.local/state/newshell/launcher.json` | favourites, hidden apps, usage and calculator history |
 | `~/.local/state/newshell/clipboard.json`, `clipboard-images/` | clipboard history (readable only by you) |
 | `~/.local/state/newshell/notifications` | muted apps and Do Not Disturb |
@@ -314,7 +384,8 @@ Coming from **shell-new**, the old name: its folders are moved to the `newshell`
 
 ## Optional integrations
 
-- **Lyrics** come from the [Kaiku](https://github.com/Su0pp/Kaiku) music player through `kaiku --ctl`. Without
+- **Lyrics** come from the [Kaiku](https://github.com/Su0pp/Kaiku) music player: through `kaiku --ctl`, or directly from the Flatpak version
+  when that one runs. Without
   it, the media pill and popups show the artist instead.
 - **Browser media** is ignored unless it comes through Plasma Browser Integration, since browsers' own
   MPRIS players are unreliable.
@@ -325,6 +396,9 @@ Coming from **shell-new**, the old name: its folders are moved to the `newshell`
 - **No notifications:** another daemon owns `org.freedesktop.Notifications`. The log says which; stop it.
 - **No workspaces in the bar:** the shell did not find Hyprland or niri. The log says
   `window manager: Hyprland` or `window manager: niri` when it does.
+- **No password prompt:** another polkit agent is running, or the shell was not started in a login session.
+  The log line that starts with `password prompts:` says which.
+- **The screen never dims or locks:** the log says what holds it (`idle: held by ...`).
 - **A protocol error crash:** run with `NEWSHELL_TRACE=1` and attach the end of
   `~/.cache/newshell/wayland-trace.log` to the report.
 - **A window shows a letter instead of an icon:** run `NewShell icon <class> <pid>` to see why; usually a
@@ -337,11 +411,14 @@ Coming from **shell-new**, the old name: its folders are moved to the `newshell`
 | Path | Contents |
 |---|---|
 | `src/app.*` | Wayland connection, globals, monitors and the event loop |
+| `src/links.*`, `src/drives.*`, `src/ddc.*`, `src/picker.*` | cables and VPNs, USB drives, monitor brightness, the colour picker |
+| `src/polkit.*`, `src/prompt.*`, `src/idle.*` | password prompts, and what happens when nobody is there |
 | `src/bar.*`, `src/panel.*`, `src/launcher.*`, `src/lock.*`, `src/overview.*`, `src/switcher.*` | the shell's surfaces |
 | `src/scene.*`, `src/renderer.*`, `src/text.*`, `src/egl.*` | layout, OpenGL drawing and text |
 | `src/spring.*`, `src/ui.*`, `src/theme.hpp` | motion and the visual theme |
 | `src/wm.*`, `src/hyprland.*`, `src/niri.*` | compositor IPC |
 | `src/media.*`, `src/tray.*`, `src/notifications.*`, `src/bluetooth.*`, `src/wifi.*`, `src/logind.*` | D-Bus services |
+| `src/settings_window.*`, `src/settings_page.*`, `src/displays.*` | the settings window and the monitors |
 | `src/audio.*`, `src/cava.*`, `src/lyrics.*` | sound, the visualizer and lyrics |
 | `src/wallpapers.*`, `src/animated.*`, `src/palette.*` | wallpapers and the generated colour theme |
 | `src/capture*.*`, `src/recorder.*`, `src/dmabuf.*` | screenshots, recording and window previews |

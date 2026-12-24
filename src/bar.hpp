@@ -120,10 +120,11 @@ private:
     std::string shownMenu_;
     // How many rows each lyric line wraps to at its two sizes, worked out once per song.
     std::uint64_t lyricRowsId_ = 0;
+    bool lyricRowsRoman_ = false, lyricRowsBig_ = false;
     std::uint64_t coverId_ = ~std::uint64_t{0};
     std::shared_ptr<const Image> blurred_;
     std::optional<CoverTint> tint_;
-    std::shared_ptr<const std::vector<std::array<int, 2>>> lyricRows_;
+    std::shared_ptr<const std::vector<LyricRows>> lyricRows_;
     bool wordTimed_ = false;
     bool pillWords_ = false;  // the pill shows a lyric whose words light up
     std::vector<int> shownPath_;

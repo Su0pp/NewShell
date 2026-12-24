@@ -202,16 +202,13 @@ void Bar::draw() {
     const std::string shownTitle = inBar ? pillText : mediaState.available ? mediaState.title : "Nothing playing";
     const float titleWidth = app_.renderer().textWidth(shownTitle, pillTitleStyle());
     ui_.setLyrics(lyrics.lines != nullptr);
+    const bool lyricsBig = width_ >= static_cast<int>(lyricRoomyBar);
     if (lyrics.lines) {
-        if (lyricRowsId_ != lyrics.lines->id) {
-            const Renderer& measure = app_.renderer();
-            auto rows = std::make_shared<std::vector<std::array<int, 2>>>();
-            for (const std::string& line : lyrics.lines->text) {
-                rows->push_back({measure.textLines(line, lyricStyle(false), lyricWidth),
-                                 measure.textLines(line, lyricStyle(true), lyricWidth)});
-            }
-            lyricRows_ = std::move(rows);
+        if (lyricRowsId_ != lyrics.lines->id || lyricRowsRoman_ != Settings::get().lyricsRoman() || lyricRowsBig_ != lyricsBig) {
+            lyricRows_ = measureLyrics(app_.renderer(), *lyrics.lines, lyricWidth(lyricsBig), false, Settings::get().lyricsRoman());
             lyricRowsId_ = lyrics.lines->id;
+            lyricRowsRoman_ = Settings::get().lyricsRoman();
+            lyricRowsBig_ = lyricsBig;
         }
         ui_.setLyricIndex(static_cast<float>(lyrics.index), lyrics.lines->id);
     }
@@ -239,6 +236,7 @@ void Bar::draw() {
                          .pillLit = pillLit,
                          .blurred = Settings::get().mediaArtBackground() ? blurred_ : nullptr,
                          .tint = Settings::get().mediaArtBackground() ? tint_ : std::nullopt,
+                         .lyricsBig = lyricsBig,
                          .lyricsRoom = room,
                          .titleWidth = titleWidth};
     ui_.setPlaying(state.media.playing);
@@ -524,10 +522,11 @@ void Bar::activate(const Control& clicked, std::optional<float> seek) {
             const LyricList list = source ? source->list(true, 0, false) : LyricList{};
             if (list.lines && line < list.lines->time.size() && length > 0) {
                 media->seek(std::clamp(list.lines->time[line] / 1000.0 / length, 0.0, 1.0));
-                ui_.lyricsGlideBack();  // follow the song again at once
+                ui_.resyncLyrics();  // follow the song again at once
             }
             break;
         }
+        case ControlKind::LyricSync: ui_.resyncLyrics(); break;
         case ControlKind::Cover:
         case ControlKind::Title:
             if (ui_.mediaOpen()) media->syncPosition();
@@ -561,7 +560,7 @@ void Bar::pointerScrolled(int steps) {
         if (ui_.scrollMenu(steps, scene_.hiddenEntries)) requestRedraw();
         return;
     }
-    if (over.kind == ControlKind::LyricLine || over.kind == ControlKind::LyricList) {
+    if (over.kind == ControlKind::LyricLine || over.kind == ControlKind::LyricList || over.kind == ControlKind::LyricSync) {
         ui_.scrollLyrics(static_cast<float>(steps) * 48.0f, scene_.lyricLeast, scene_.lyricMost);
         requestRedraw();
         return;

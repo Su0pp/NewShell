@@ -31,6 +31,7 @@ public:
     void attachClipboard(wl_data_device_manager* manager);
     // Caps Lock is on.
     bool capsLock() const;
+    wl_seat* seat() const { return seat_; }
     // Held keys repeat: when the next repeat is due (-1 if none), and doing it.
     int repeatTimeout() const;
     void repeatTick();

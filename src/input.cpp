@@ -75,6 +75,12 @@ PointerTarget* Input::focusedTarget() const { return focus_ ? app_.targetFor(foc
 void Input::updateCursor() {
     const PointerTarget* bar = focusedTarget();
     if (!bar || !cursor_) return;
+    if (bar->hidesCursor()) {
+        constexpr std::uint32_t hidden = 0xffffffff;  // not one of the shapes
+        if (shape_ != hidden) wl_pointer_set_cursor(pointer_, enterSerial_, nullptr, 0, 0);
+        shape_ = hidden;
+        return;
+    }
     const std::uint32_t shape = bar->overClickable() ? WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_POINTER
                                                      : WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT;
     if (shape == shape_) return;
@@ -112,9 +118,12 @@ void Input::onCapabilities(void* data, wl_seat*, std::uint32_t capabilities) {
     if (hasKeyboard && !input.keyboard_) {
         static const wl_keyboard_listener keyboardListener = {
             .keymap = onKeymap,
-            .enter = [](void*, wl_keyboard*, std::uint32_t, wl_surface*, wl_array*) {},
+            .enter = [](void* data, wl_keyboard*, std::uint32_t, wl_surface* surface, wl_array*) {
+                static_cast<Input*>(data)->app_.keyboardMoved(surface);
+            },
             .leave = [](void* data, wl_keyboard*, std::uint32_t, wl_surface*) {
                 static_cast<Input*>(data)->stopRepeat();
+                static_cast<Input*>(data)->app_.keyboardMoved(nullptr);
             },
             .key = onKey,
             .modifiers = onModifiers,

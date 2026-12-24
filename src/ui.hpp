@@ -30,6 +30,7 @@ enum class ControlKind {
     Seek,    // the progress bar
     LyricLine,  // a line in the player popup's lyrics; the id is its number
     LyricList,  // the lyrics' background: scrolling over it moves them
+    LyricSync,  // the button that takes scrolled lyrics back to the line being sung
     Previous,
     Play,
     Next,
@@ -86,6 +87,9 @@ enum class ControlKind {
     LauncherSetting,  // a button of a settings row; the id is the row number, a colon and what it does
     LauncherMenuItem,  // an entry of the right-click menu; the id says which
     WifiCancel,
+    NetLink,  // a cable or a VPN: connects or disconnects it
+    DriveOpen,
+    DriveEject,
     Shuffle,
     Repeat,
     NotificationsClear,
@@ -134,6 +138,27 @@ enum class ControlKind {
     CaptureRecentCopy,
     CaptureRecentFolder,
     CaptureRecentDelete,
+    // The password prompt.
+    PromptAccept,
+    PromptCancel,
+    PromptReveal,  // shows or hides what was typed
+    PromptUser,    // someone else answers
+    // The settings window. A setting's id is its key.
+    SettingsPage,  // in the list of pages; the id is its number
+    SettingsSearch,
+    SettingsClear,
+    SettingsClose,
+    SettingsRow,  // a row with a switch: anywhere on it switches
+    SettingsSlider,
+    SettingsValue,  // the number: a click types another
+    SettingsMinus,
+    SettingsPlus,
+    SettingsReset,
+    SettingsChoice,    // opens the menu of its choices
+    SettingsMenuItem,  // in that menu; the id is its number
+    SettingsAction,    // a button; the id says which
+    DisplayTile,       // a monitor in the arrangement; the id is its name
+    HubSettings,       // in the control centre: opens the window
 };
 
 // Something the pointer can be over.
@@ -156,6 +181,7 @@ inline bool isClickable(const Control& control) {
         case ControlKind::WifiField:
         case ControlKind::WallSearch:
         case ControlKind::OverviewSearch:
+        case ControlKind::SettingsSearch:
         case ControlKind::PowerMenu:
         case ControlKind::AppList:
         case ControlKind::DeviceList:
@@ -231,6 +257,9 @@ public:
     // scrolled; and the glide itself.
     int lyricsGlideWait() const;
     bool lyricsGlideBack();
+    // Follows the song again at once.
+    void resyncLyrics();
+    bool lyricsScrolled() const { return lyricScrollTarget_ != 0.0f; }
 
     // The focused window on this monitor, if any, with its icon and how wide its
     // title is. Grows the pill in, morphs it between titles and shrinks it away.

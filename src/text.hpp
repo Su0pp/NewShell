@@ -24,6 +24,7 @@ struct TextStyle {
     // Several lines start at the top of their box instead of being centred in it, and the
     // text's own line breaks are kept.
     bool top = false;
+    bool centred = false;  // each of several lines is centred, not only the block of them
 };
 
 // Rasterized text, in real pixels.

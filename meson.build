@@ -1,5 +1,5 @@
 project('NewShell', ['cpp', 'c'],
-  version: '0.50.0',
+  version: '0.53.2',
   license: 'GPL-3.0-or-later',
   license_files: ['LICENSE'],
   meson_version: '>=1.1',
@@ -38,6 +38,10 @@ protocol_xml = {
   'wlr-layer-shell-unstable-v1': meson.project_source_root() / 'protocols/wlr-layer-shell-unstable-v1.xml',
   # Hyprland's way to hear about clicks outside a popup.
   'hyprland-focus-grab-v1': meson.project_source_root() / 'protocols/hyprland-focus-grab-v1.xml',
+  # Dimming, locking and switching the screens off when nobody is there.
+  'ext-idle-notify-v1': protocols_dir / 'staging/ext-idle-notify/ext-idle-notify-v1.xml',
+  'wlr-output-management-unstable-v1': meson.project_source_root() / 'protocols/wlr-output-management-unstable-v1.xml',
+  'wlr-output-power-management-unstable-v1': meson.project_source_root() / 'protocols/wlr-output-power-management-unstable-v1.xml',
   # The lock screen.
   'ext-session-lock-v1': meson.project_source_root() / 'protocols/ext-session-lock-v1.xml',
   # The overview: a picture of each window, and of the screen behind it. The export's newer
@@ -68,7 +72,7 @@ executable('NewShell',
    'src/media.cpp', 'src/art.cpp', 'src/calendar.cpp', 'src/cava.cpp', 'src/clipboard.cpp', 'src/words.cpp', 'src/weather.cpp', 'src/emoji.cpp', 'src/wm.cpp', 'src/niri.cpp', 'src/settings.cpp', 'src/audio.cpp',
    'src/icons.cpp', 'src/tray.cpp', 'src/bluetooth.cpp', 'src/wifi.cpp',
   'src/lyrics.cpp', 'src/system.cpp', 'src/power.cpp', 'src/sysmon.cpp', 'src/animated.cpp', 'src/backup.cpp', 'src/palette.cpp', 'src/panel.cpp', 'src/notifications.cpp', 'src/toast.cpp', 'src/songcard.cpp', 'src/wallpapers.cpp', 'src/switcher.cpp',
-   'src/auth.cpp', 'src/calc.cpp', 'src/desktop.cpp', 'src/launcher.cpp', 'src/backdrop.cpp', 'src/logind.cpp', 'src/lock.cpp', 'src/catcher.cpp', 'src/osd.cpp', 'src/watch.cpp', 'src/sun.cpp', 'src/capture.cpp', 'src/dmabuf.cpp', 'src/capture_overlay.cpp', 'src/recorder.cpp', 'src/overview.cpp'],
+   'src/auth.cpp', 'src/calc.cpp', 'src/desktop.cpp', 'src/launcher.cpp', 'src/backdrop.cpp', 'src/logind.cpp', 'src/polkit.cpp', 'src/prompt.cpp', 'src/idle.cpp', 'src/links.cpp', 'src/drives.cpp', 'src/ddc.cpp', 'src/colour.cpp', 'src/picker.cpp', 'src/lock.cpp', 'src/catcher.cpp', 'src/osd.cpp', 'src/watch.cpp', 'src/sun.cpp', 'src/capture.cpp', 'src/dmabuf.cpp', 'src/capture_overlay.cpp', 'src/recorder.cpp', 'src/overview.cpp', 'src/gamehold.cpp', 'src/displays.cpp', 'src/settings_window.cpp', 'src/settings_page.cpp'],
   protocol_sources,
   dependencies: [wayland_client, wayland_egl, egl, gles, pangocairo, json, systemd, curl, pixbuf,
                  threads, pulse, xkbcommon, pam_dep, gbm, drm],

@@ -70,7 +70,6 @@ private:
     std::optional<float> sliderFraction(const Control& slider) const;
     void dragSlider();
     void setBrightness(float value);
-    void flushBrightness();
     enum class Page { Main, Bluetooth, Wifi };
     void showPage(Page page);
     void closePrompt();
@@ -150,11 +149,6 @@ private:
     std::string user_;
     std::string uptime_;
     std::chrono::steady_clock::time_point uptimeRead_{};
-    sys::Backlight backlight_;
-    float brightness_ = 0;
-    bool brightnessPending_ = false;
-    int brightnessSent_ = -1;  // percent last given to the program
-    std::chrono::steady_clock::time_point brightnessWritten_{};
 
     // The tint and blurred background, worked out once per cover.
     std::uint64_t coverId_ = 0;

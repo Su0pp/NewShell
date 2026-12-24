@@ -319,6 +319,11 @@ bool Interaction::lyricsGlideBack() {
     return true;
 }
 
+void Interaction::resyncLyrics() {
+    lyricScrollTarget_ = 0;
+    lyricScroll_.setTarget(0);
+}
+
 void Interaction::setVisualizer(bool shown) {
     if (shown == hasVisualizer_) return;
     hasVisualizer_ = shown;

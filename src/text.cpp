@@ -127,6 +127,7 @@ TextBitmap TextRasterizer::rasterize(const std::string& text, const TextStyle& s
         } else if (style.maxLines > 1) {
             pango_layout_set_wrap(layout, PANGO_WRAP_WORD_CHAR);
             pango_layout_set_height(layout, -style.maxLines);  // negative counts lines
+            if (style.centred) pango_layout_set_alignment(layout, PANGO_ALIGN_CENTER);
         }
     }
 

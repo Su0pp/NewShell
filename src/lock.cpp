@@ -372,12 +372,7 @@ LockState Lock::stateFor(const Surface&) const {
                 state.lyrics = source->list(state.media.kaiku, state.media.position, state.media.playing);
                 if (state.lyrics.lines && !state.lyrics.lines->text.empty()) {
                     if (lyricRowsId_ != state.lyrics.lines->id) {
-                        const Renderer& measure = app_.renderer();
-                        auto rows = std::make_shared<std::vector<std::array<int, 2>>>();
-                        for (const std::string& line : state.lyrics.lines->text)
-                            rows->push_back({measure.textLines(line, lockLyricStyle(false), lockLyricWidth),
-                                             measure.textLines(line, lockLyricStyle(true), lockLyricWidth)});
-                        lyricRows_ = std::move(rows);
+                        lyricRows_ = measureLyrics(app_.renderer(), *state.lyrics.lines, lockLyricWidth, true, Settings::get().lyricsRoman());
                         lyricRowsId_ = state.lyrics.lines->id;
                     }
                     state.lyricRows = lyricRows_;

@@ -41,6 +41,10 @@ const std::vector<Command>& commands() {
         {"toggle", {"game-mode", "game", "gamemode"}, 7, 0, "switch game mode on, or off"},
         {"toggle", {"caffeine", "awake"}, 8, 0, "keep the screen awake, or stop"},
         {"cycle", {"windows", "window"}, 3, 0, "open the overview, or move on to the next window (Alt+Tab)"},
+        {"toggle", {"settings", "preferences"}, 14, 0, "open the settings window, or close it"},
+        {"pick", {"color", "colour"}, 10, 0, "pick a colour from the screen, or stop"},
+        {"brightness", {"up"}, 11, 0, "make the monitors 5% brighter"},
+        {"brightness", {"down"}, 12, 0, "make the monitors 5% dimmer"},
         {"lock", {""}, -1, SIGUSR2, "lock the screen"},
     };
     return list;
@@ -56,6 +60,7 @@ void usage(std::FILE* to) {
         if (command.things[0][0] != '\0') name += std::string(" ") + command.things[0];
         std::fprintf(to, "  %-22s %s\n", name.c_str(), command.about);
     }
+    std::fprintf(to, "  %-22s %s\n", "game-mode hold <pid>", "keep game mode on for as long as that program runs");
     std::fprintf(to, "  %-22s %s\n", "backup [file]", "save settings, favourites, muted apps and wallpaper choices to one file");
     std::fprintf(to, "  %-22s %s\n", "restore <file>", "put such a file back (the running shell picks it up at once)");
     std::fprintf(to, "  %-22s %s\n", "icon <class> [pid]", "show how a window's icon is looked for (class and pid: hyprctl clients)");
@@ -99,6 +104,16 @@ std::vector<pid_t> shells() {
     return found;
 }
 
+// Whether a process has a signal blocked, as the shell has those it reads. An older shell that is
+// still running wouldn't know a newer signal, and would be ended by it.
+bool blocks(pid_t pid, int number) {
+    std::ifstream in("/proc/" + std::to_string(pid) + "/status");
+    for (std::string line; std::getline(in, line);) {
+        if (line.starts_with("SigBlk:")) return std::strtoull(line.c_str() + 7, nullptr, 16) >> (number - 1) & 1;
+    }
+    return false;
+}
+
 }  // namespace
 
 bool isCommand(int argc, char** argv) {
@@ -122,6 +137,24 @@ int run(int argc, char** argv) {
         icons.forApp(argv[2], argc > 3 ? std::atoi(argv[3]) : 0, &steps);
         std::fputs(steps.c_str(), stdout);
         return EXIT_SUCCESS;
+    }
+    // `NewShell game-mode hold <pid>`: for programs that start games.
+    if (verb == "game-mode") {
+        const long pid = argc > 3 && std::string_view(argv[2]) == "hold" ? std::strtol(argv[3], nullptr, 10) : 0;
+        if (pid <= 1 || pid > 0x7fffffff) {
+            std::fprintf(stderr, "usage: %s game-mode hold <pid>\n", argv[0]);
+            return EXIT_FAILURE;
+        }
+        const int number = SIGRTMIN + 13;
+        bool told = false;
+        for (const pid_t shell : shells()) {
+            sigval value{};
+            value.sival_int = static_cast<int>(pid);
+            told |= blocks(shell, number) && sigqueue(shell, number, value) == 0;
+        }
+        if (told) return EXIT_SUCCESS;
+        std::fprintf(stderr, "NewShell: the shell is not running, or is an older version: restart it\n");
+        return EXIT_FAILURE;
     }
     // `NewShell backup [file]` and `NewShell restore <file>`.
     if (verb == "backup") {

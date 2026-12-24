@@ -4,6 +4,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <optional>
 #include <string>
 
 #include "protocols.hpp"
@@ -21,6 +22,7 @@ struct OsdEvent {
     float level = 0;     // volume: 1 is 100%
     bool muted = false;  // volume
     bool on = true;      // card: something that is on or off
+    std::optional<theme::Color> swatch{};  // card: the tile shows this colour
 };
 
 // The on-screen display: a pill near the bottom edge of the focused monitor for volume changes,

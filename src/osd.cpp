@@ -165,6 +165,7 @@ void Osd::draw() {
     state.level = level_.value();
     state.muted = event_.muted;
     state.on = event_.on;
+    state.swatch = event_.swatch;
     state.glyph = event_.glyph;
     // Long text is cut with "…" so the card stays inside its surface.
     const float room = osdSurfaceWidth - 24 - osdCardWidthFor(0, 0);
@@ -184,7 +185,7 @@ void Osd::draw() {
     state.subtitle = fitted(event_.subtitle, osdSubtitleStyle());
     if (event_.kind == OsdEvent::Kind::Volume) {
         state.percent = event_.muted ? "Muted" : std::to_string(percentOf(event_.level)) + "%";
-        state.glyph = osdVolumeGlyph(event_.level, event_.muted);
+        state.glyph = event_.glyph.empty() ? osdVolumeGlyph(event_.level, event_.muted) : event_.glyph;
     }
     state.cardWidth = osdCardWidthFor(renderer.textWidth(state.title, osdTitleStyle()),
                                       renderer.textWidth(state.subtitle, osdSubtitleStyle()));

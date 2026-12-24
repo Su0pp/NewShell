@@ -58,7 +58,44 @@ void Logind::setUp() {
                            "interface='org.freedesktop.login1.Manager',member='PrepareForSleep'",
                            onSleep, this),
           "subscribing to PrepareForSleep");
+    // logind says when the list of inhibitors changes.
+    sd_bus_add_match(bus_, nullptr,
+                     "type='signal',path='/org/freedesktop/login1',"
+                     "interface='org.freedesktop.DBus.Properties',member='PropertiesChanged',"
+                     "arg0='org.freedesktop.login1.Manager'",
+                     onChanged, this);
+    askBlocked();
     takeInhibitor();
+}
+
+int Logind::onChanged(sd_bus_message*, void* data, sd_bus_error*) {
+    static_cast<Logind*>(data)->askBlocked();
+    return 0;
+}
+
+void Logind::askBlocked() {
+    sd_bus_call_method_async(bus_, nullptr, service, managerPath, dbus::properties, "Get", onBlocked, this, "ss",
+                             managerInterface, "BlockInhibited");
+}
+
+int Logind::onBlocked(sd_bus_message* reply, void* data, sd_bus_error*) {
+    if (sd_bus_message_is_method_error(reply, nullptr)) return 0;
+    // "sleep:idle:handle-lid-switch"
+    const std::string list = ":" + dbus::readVariant(reply).text + ":";
+    static_cast<Logind*>(data)->idleBlocked_ = list.find(":idle:") != std::string::npos;
+    return 0;
+}
+
+void Logind::suspend() {
+    if (!bus_) return;
+    sd_bus_call_method_async(
+        bus_, nullptr, service, managerPath, managerInterface, "Suspend",
+        [](sd_bus_message* reply, void*, sd_bus_error*) {
+            const sd_bus_error* error = sd_bus_message_get_error(reply);
+            if (error) std::fprintf(stderr, "logind would not sleep: %s\n", error->message ? error->message : "no reason given");
+            return 0;
+        },
+        nullptr, "b", 0);
 }
 
 Logind::~Logind() {
@@ -158,6 +195,7 @@ int Logind::onSleep(sd_bus_message* signal, void* data, sd_bus_error*) {
     if (going) {
         logind.lockRequested_ = true;
     } else {
+        logind.woke_ = true;
         logind.takeInhibitor();  // woken up: the next sleep waits for the lock again
     }
     return 0;

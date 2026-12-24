@@ -186,6 +186,7 @@ bool Niri::apply(const std::string& line) {
     if (json.is_discarded() || !json.is_object() || json.size() != 1) return false;
     const std::string event = json.begin().key();
     const Json body = json.begin().value();
+    if (event == "ConfigLoaded") reloaded_ = true;
     if (!body.is_object()) return false;  // {"Ok": "Handled"}, the stream's first line
 
     if (event == "WorkspacesChanged" && body.contains("workspaces") && body.at("workspaces").is_array()) {

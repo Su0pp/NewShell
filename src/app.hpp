@@ -16,6 +16,9 @@
 #include "cava.hpp"
 #include "clock.hpp"
 #include "egl.hpp"
+#include "gamehold.hpp"
+#include "displays.hpp"
+#include "settings_window.hpp"
 #include "config.hpp"
 #include "hyprland.hpp"
 #include "icons.hpp"
@@ -43,6 +46,13 @@
 #include "notifications.hpp"
 #include "palette.hpp"
 #include "power.hpp"
+#include "polkit.hpp"
+#include "ddc.hpp"
+#include "drives.hpp"
+#include "links.hpp"
+#include "picker.hpp"
+#include "prompt.hpp"
+#include "idle.hpp"
 #include "sysmon.hpp"
 #include "songcard.hpp"
 #include "osd.hpp"
@@ -56,6 +66,7 @@
 
 // One connected monitor.
 struct Output {
+    class App* app = nullptr;
     wl_output* handle = nullptr;
     std::uint32_t globalName = 0;  // registry id, used when it is unplugged
     std::string name = "output";   // e.g. "DP-1"
@@ -81,6 +92,19 @@ public:
     wl_compositor* compositor() const { return compositor_; }
     zwlr_layer_shell_v1* layerShell() const { return layerShell_; }
     wp_viewporter* viewporter() const { return viewporter_; }
+    xdg_wm_base* windowShell() const { return windowShell_; }
+    // The settings window: opens it, or closes it when it has the keyboard already.
+    void openSettings(bool toggle = false);
+    Displays* displays() const { return displays_ && displays_->available() ? displays_.get() : nullptr; }  // nullptr when the compositor has no such thing
+    // A setting was changed in the window: what depends on it follows.
+    void settingChanged(const std::string& key);
+    // Lets go of the monitors: the compositor's config sets them up again.
+    void forgetDisplays();
+    void monitorsChanged() {
+        if (displays_) displays_->lookSoon();
+    }
+    // The keyboard went to a surface of the shell, or away (nullptr).
+    void keyboardMoved(const wl_surface* surface);
     wp_fractional_scale_manager_v1* fractionalScaleManager() const { return fractionalManager_; }
     const Egl& egl() const { return *egl_; }
     wp_cursor_shape_manager_v1* cursorShapeManager() const { return cursorShapes_; }
@@ -153,13 +177,17 @@ public:
     // Game mode: moving wallpapers freeze, the visualizer stops and animations are jumps. It follows a
     // fullscreen window (when the setting says so) or is switched on by hand.
     bool gameMode() const { return gameOn_; }
-    bool gameModeByFullscreen() const { return gameOn_ && !gameManual_; }
+    bool gameModeByFullscreen() const { return gameOn_ && !gameManual_ && !gameHold_.active(); }
     // The tile and the command: on if off; off if on, even for the fullscreen window that started it.
     void toggleGameMode(bool announce = true);
     // Caffeine: the screen does not dim, lock or sleep on its own (it needs logind).
     bool caffeine() const { return logind_ && logind_->awake(); }
     bool caffeineAvailable() const { return logind_ != nullptr; }
     void toggleCaffeine(bool announce = true);
+    bool idleBlocked() const { return logind_ && logind_->idleBlocked(); }
+    void suspend() {
+        if (logind_) logind_->suspend();
+    }
     // Do Not Disturb lives in the notification service when there is one.
     bool dnd() const { return notifications_ ? notifications_->dnd() : dnd_; }
     void setDnd(bool on) {
@@ -167,6 +195,16 @@ public:
         if (notifications_) notifications_->setDnd(on);
         redrawAll();
     }
+    Links* links() const { return links_.get(); }     // nullptr without a system bus
+    Drives* drives() const { return drives_.get(); }  // likewise
+    // The brightness of the monitor by that name (or of all, by the setting); none when it cannot be set.
+    std::optional<float> brightness(const std::string& output) const;
+    void setBrightness(const std::string& output, float level);
+    void lookAtBrightness();  // reads it again
+    void openPicker();
+    void closePicker() { pickerDone_ = true; }  // at the end of the round: a picker may be asking
+    void pickedColour(const Colour& colour);
+    Polkit* polkit() const { return polkit_.get(); }  // nullptr when prompts are not ours
     Notifications* notifications() const { return notifications_.get(); }  // nullptr if unavailable
     Weather* weather() const { return weather_.get(); }
     WeatherView weatherView() const;
@@ -186,6 +224,7 @@ public:
     }
     // The icon of an app by its window class, or nullptr.
     std::shared_ptr<const Image> appIcon(const std::string& appId, int pid = 0) {
+        if (appId == SettingsWindow::appId) return icons().named("preferences-system");
         if (!appIcons_) appIcons_ = std::make_unique<AppIcons>(std::string(config::iconTheme));
         return appIcons_->forApp(appId, pid);
     }
@@ -246,6 +285,7 @@ private:
     theme::Scheme fadeFrom_ = theme::tokyoNight(), fadeTo_ = theme::tokyoNight();
     std::chrono::steady_clock::time_point fadeStart_{};
     void showSong();
+    void tickSettings();
     // Starts the overview once its backdrop is ready (or has taken too long).
     void finishOverview();
     void finishCaptureFreeze();
@@ -276,7 +316,8 @@ private:
     bool progressMoving() const;
     void updateGameMode();
     bool gameManual_ = false;      // switched on by hand
-    bool gameSuppressed_ = false;  // switched off by hand while a fullscreen window is up
+    GameHold gameHold_;            // running games that asked for it
+    bool gameSuppressed_ = false;  // switched off by hand while a fullscreen window or such a game is up
     bool gameOn_ = false;
     bool heldShown_ = false;  // ending game mode showed the held notifications' card
     bool popupsWere_ = false;  // a popup was open at the last look
@@ -298,6 +339,7 @@ private:
     wl_compositor* compositor_ = nullptr;
     zwlr_layer_shell_v1* layerShell_ = nullptr;
     wp_viewporter* viewporter_ = nullptr;
+    xdg_wm_base* windowShell_ = nullptr;
     wp_fractional_scale_manager_v1* fractionalManager_ = nullptr;
     wp_cursor_shape_manager_v1* cursorShapes_ = nullptr;
     hyprland_focus_grab_manager_v1* focusGrabs_ = nullptr;
@@ -351,6 +393,11 @@ private:
     };
     std::map<std::string, DeviceSeen> connected_;  // Bluetooth devices, by path
     bool bluetoothKnown_ = false;
+    std::unique_ptr<Displays> displays_;
+    unsigned displaysSeen_ = 0;
+    std::optional<std::chrono::steady_clock::time_point> configAt_;  // to have the compositor's config read
+    std::unique_ptr<SettingsWindow> settingsWindow_;
+    bool settingsKeyboard_ = false;  // it has the keyboard
     std::unique_ptr<Panel> panel_;  // while the control centre is open or sliding away
     std::unique_ptr<Wallpapers> wallpapers_;
     std::unique_ptr<Launcher> launcher_;  // while the launcher is open or leaving
@@ -385,6 +432,32 @@ private:
     std::string backdropOutput_;
     std::chrono::steady_clock::time_point backdropDeadline_{};
     std::unique_ptr<Backdrops> backdrops_;
+    // Password prompts: shown while polkit has a question and the screen is not locked.
+    void syncPrompt(bool changed);
+    std::unique_ptr<Polkit> polkit_;
+    std::unique_ptr<Links> links_;
+    std::unique_ptr<Drives> drives_;
+    void checkDrives();
+    std::map<std::string, std::uint32_t> driveNotes_;  // drive -> its notification
+    std::map<std::uint32_t, std::pair<std::string, std::string>> noteDrives_;  // and back: drive, volume
+    std::unique_ptr<Ddc> ddc_;
+    sys::Backlight backlight_;
+    void flushBacklight();
+    int brightnessWait() const;
+    void stepBrightness(int direction);
+    bool backlightPending_ = false;
+    int backlightSent_ = -1;  // percent last given to the program
+    std::chrono::steady_clock::time_point backlightWritten_{};
+    std::vector<std::unique_ptr<Picker>> pickers_;
+    std::vector<std::pair<std::string, std::unique_ptr<OutputCapture>>> pickFrames_;  // on their way
+    bool pickWaiting_ = false, pickBlank_ = false, pickerDone_ = false;
+    std::chrono::steady_clock::time_point pickAt_{};
+    void tickPicker();
+    bool picking() const { return pickWaiting_ || !pickFrames_.empty() || !pickers_.empty(); }
+    std::unique_ptr<Prompt> prompt_;
+    std::unique_ptr<Idle> idle_;
+    ext_idle_notifier_v1* idleNotifier_ = nullptr;
+    zwlr_output_power_manager_v1* outputPower_ = nullptr;
     std::unique_ptr<Logind> logind_;  // nullptr without a system bus
     std::unique_ptr<Lock> lock_;      // while the screen is locked (or locking)
     int signalFd_ = -1;  // SIGUSR1 opens the switcher, SIGUSR2 locks: for key bindings

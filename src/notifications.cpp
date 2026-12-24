@@ -360,10 +360,23 @@ void Notifications::clearHistory() {
     changed_ = true;
 }
 
+std::uint32_t Notifications::post(Notification note, int expireMs) {
+    const std::uint32_t id = add(std::move(note), 0, expireMs);
+    own_.insert(id);
+    return id;
+}
+
+std::shared_ptr<const Image> Notifications::iconNamed(const std::string& name) { return icons_ ? icons_->named(name) : nullptr; }
+
 void Notifications::invoke(std::uint32_t id, const std::string& key) {
     const Notification* note = find(id);
     if (!note) return;
     const bool resident = note->resident;
+    if (own_.contains(id)) {
+        invoked_.emplace_back(id, key);
+        if (!resident) close(id, 2, true);
+        return;
+    }
     if (bus_) sd_bus_emit_signal(bus_, servicePath, serviceName, "ActionInvoked", "us", id, key.c_str());
     if (!resident) close(id, 2, true);
 }

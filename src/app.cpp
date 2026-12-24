@@ -79,6 +79,7 @@ void rotateTrace() {
     openTrace();
 }
 bool tracing = false;
+int endPipe[2] = {-1, -1};  // the signals that end the shell, one byte each
 }  // namespace
 
 void App::reloadState() {
@@ -109,8 +110,25 @@ App::App(bool atBottom) : atBottom_(atBottom) {
     sigaddset(&usr1, SIGRTMIN + 7);  // game mode on, or off
     sigaddset(&usr1, SIGRTMIN + 8);  // caffeine on, or off
     sigaddset(&usr1, SIGRTMIN + 9);  // opens the launcher on the emoji
+    sigaddset(&usr1, SIGRTMIN + 10);  // picks a colour
+    sigaddset(&usr1, SIGRTMIN + 11);  // brighter
+    sigaddset(&usr1, SIGRTMIN + 12);  // dimmer
+    sigaddset(&usr1, SIGRTMIN + 14);  // the settings window
+    sigaddset(&usr1, SIGRTMIN + 13);  // game mode while a program runs; its pid comes along
     pthread_sigmask(SIG_BLOCK, &usr1, nullptr);
     signalFd_ = signalfd(-1, &usr1, SFD_CLOEXEC | SFD_NONBLOCK);
+    // Being ended is heard with a handler, not on the descriptor: a blocked SIGTERM would stay blocked in
+    // the programs started from here, and a handler does not outlive exec.
+    if (pipe2(endPipe, O_CLOEXEC | O_NONBLOCK) == 0) {
+        struct sigaction action {};
+        action.sa_handler = [](int which) {
+            const int before = errno;
+            const char byte = static_cast<char>(which);
+            if (write(endPipe[1], &byte, 1) < 0) {}
+            errno = before;
+        };
+        for (const int which : {SIGTERM, SIGINT, SIGHUP}) sigaction(which, &action, nullptr);
+    }
     recorder_ = std::make_unique<Recorder>();  // one that is already running is picked up
     if (std::getenv("NEWSHELL_TRACE") && !std::getenv("WAYLAND_DEBUG")) {
         tracing = true;
@@ -166,7 +184,22 @@ App::App(bool atBottom) : atBottom_(atBottom) {
         notifications_ = Notifications::connect();
         backdrops_ = std::make_unique<Backdrops>();
         logind_ = Logind::connect();
+        polkit_ = Polkit::connect();
+        links_ = Links::connect();
+        drives_ = Drives::connect();
+        ddc_ = std::make_unique<Ddc>();
+        backlight_ = sys::readBacklight();
+        idle_ = std::make_unique<Idle>(*this, idleNotifier_, outputPower_, input_ ? input_->seat() : nullptr, shm_);
         ready_ = true;
+        displays_ = std::make_unique<Displays>(
+            [] { return wl_display_connect(nullptr); },
+            [this] {
+                std::vector<Displays::Setup> list;
+                if (!wm_) return list;
+                for (const auto& output : wm_->outputs())
+                    list.push_back({output.name, output.on, output.width, output.height, output.refresh, output.x, output.y, output.transform, output.scale});
+                return list;
+            });
         for (auto& output : outputs_) {
             output->catcher = std::make_unique<Catcher>(*this, *output);
             output->bar = std::make_unique<Bar>(*this, *output);
@@ -182,8 +215,18 @@ App::App(bool atBottom) : atBottom_(atBottom) {
 App::~App() { cleanup(); }
 
 void App::cleanup() {
+    idle_.reset();  // the screens come on, if they were off
+    prompt_.reset();
+    polkit_.reset();
+    pickers_.clear();
+    pickFrames_.clear();
+    links_.reset();
+    drives_.reset();
+    ddc_.reset();
     input_.reset();
     lock_.reset();  // its surfaces use EGL; the session stays locked if we were locking
+    settingsWindow_.reset();
+    displays_.reset();
     launcher_.reset();
     switcher_.reset();  // it uses EGL too
     overview_.reset();
@@ -213,11 +256,14 @@ void App::cleanup() {
     egl_.reset();
     if (fractionalManager_) wp_fractional_scale_manager_v1_destroy(fractionalManager_);
     if (viewporter_) wp_viewporter_destroy(viewporter_);
+    if (windowShell_) xdg_wm_base_destroy(windowShell_);
     if (cursorShapes_) wp_cursor_shape_manager_v1_destroy(cursorShapes_);
     if (focusGrabs_) hyprland_focus_grab_manager_v1_destroy(focusGrabs_);
     if (windowExports_) hyprland_toplevel_export_manager_v1_destroy(windowExports_);
     if (screencopy_) zwlr_screencopy_manager_v1_destroy(screencopy_);
     if (dmabufManager_) zwp_linux_dmabuf_v1_destroy(dmabufManager_);
+    if (idleNotifier_) ext_idle_notifier_v1_destroy(idleNotifier_);
+    if (outputPower_) zwlr_output_power_manager_v1_destroy(outputPower_);
     if (shm_) wl_shm_destroy(shm_);
     if (sessionLocks_) ext_session_lock_manager_v1_destroy(sessionLocks_);
     if (dataManager_) wl_data_device_manager_destroy(dataManager_);
@@ -241,6 +287,9 @@ PointerTarget* App::targetFor(const wl_surface* surface) const {
     if (lock_) {
         if (PointerTarget* target = lock_->targetFor(surface)) return target;
     }
+    if (prompt_ && prompt_->surface() == surface) return prompt_.get();
+    for (const auto& picker : pickers_)
+        if (picker->surface() == surface) return picker.get();
     for (const auto& output : outputs_)
         if (output->catcher && output->catcher->surface() == surface) return output->catcher.get();
     if (panel_ && panel_->surface() == surface) return panel_.get();
@@ -248,6 +297,7 @@ PointerTarget* App::targetFor(const wl_surface* surface) const {
     if (overview_ && overview_->surface() == surface) return overview_.get();
     if (capture_ && capture_->surface() == surface) return capture_.get();
     if (launcher_ && launcher_->surface() == surface) return launcher_.get();
+    if (settingsWindow_ && settingsWindow_->surface() == surface) return settingsWindow_.get();
     if (toasts_ && toasts_->surface() == surface) return toasts_.get();
     if (song_ && song_->surface() == surface) return song_.get();
     return barFor(surface);
@@ -275,6 +325,15 @@ void App::waitForEvents() {
     // gets a turn before sleeping. This comes before preparing to read Wayland,
     // because drawing must not happen in between.
     if (logind_ && logind_->process()) lock();
+    if (idle_) {
+        if (logind_ && logind_->takeWoke()) idle_->woke();
+        idle_->update();
+    }
+    syncPrompt(polkit_ && polkit_->process());
+    if (links_ && links_->process() && panel_) panel_->requestRedraw();
+    checkDrives();
+    tickPicker();
+    flushBacklight();
     bool arrived = media_ && media_->process();
     arrived |= tray_ && tray_->process();
     if (bluetooth_ && bluetooth_->process()) {
@@ -338,6 +397,15 @@ void App::waitForEvents() {
         {words_ ? words_->fd() : -1, POLLIN, 0},
         {usb_.fd(), POLLIN, 0},
         {weather_ ? weather_->fd() : -1, POLLIN, 0},
+        {polkit_ ? polkit_->fd() : -1, polkit_ ? polkit_->events() : short{0}, 0},
+        {polkit_ ? polkit_->helperFd() : -1, POLLIN, 0},
+        {endPipe[0], POLLIN, 0},
+        {links_ ? links_->fd() : -1, links_ ? links_->events() : short{0}, 0},
+        {drives_ ? drives_->fd() : -1, drives_ ? drives_->events() : short{0}, 0},
+        {ddc_ ? ddc_->fd() : -1, POLLIN, 0},
+        {idle_ ? idle_->fd() : -1, idle_ ? idle_->events() : short{0}, 0},
+        {gameHold_.fd(), POLLIN, 0},  // seen by updateGameMode()
+        {displays_ ? displays_->fd() : -1, POLLIN, 0},
     };
 
     // Without a deadline the process sleeps until something happens.
@@ -373,6 +441,10 @@ void App::waitForEvents() {
     const int sunWait = nightWait();
     const int powerWait = power_ ? power_->timeout() : -1;
     const int systemWait = sysmon_.timeout();
+    const int linksWait = links_ ? links_->timeout() : -1;
+    const int drivesWait = drives_ ? drives_->timeout() : -1;
+    const int polkitWait = polkit_ ? polkit_->timeout() : -1;
+    const int idleWait = idle_ ? idle_->timeout() : -1;
     const int weatherWait = weather_ ? weather_->timeout() : -1;
     const int themeWait = fading_ ? 16 : -1;
     int trimWait = -1;
@@ -388,7 +460,7 @@ void App::waitForEvents() {
         if (wait >= 0) glideWait = glideWait < 0 ? wait : std::min(glideWait, wait);
     }
     for (const int wait :
-         {cava_.timeout(), audio_->timeout(), trayWait, bluetoothWait, notificationWait, songWait, wifiWait, repeatWait, lyricsWait, glideWait, clipboardWait, blinkWait, osdWait, ledWait, sunWait, powerWait, systemWait, themeWait, trimWait, overviewWait, weatherWait}) {
+         {cava_.timeout(), audio_->timeout(), trayWait, bluetoothWait, notificationWait, songWait, wifiWait, repeatWait, lyricsWait, glideWait, clipboardWait, blinkWait, osdWait, ledWait, sunWait, powerWait, systemWait, themeWait, trimWait, overviewWait, weatherWait, polkitWait, idleWait, linksWait, drivesWait, brightnessWait(), gameHold_.timeout(), displays_ ? displays_->timeout() : -1, configAt_ ? 50 : -1, settingsWindow_ ? settingsWindow_->blinkWait() : -1}) {
         if (wait >= 0) timeout = timeout < 0 ? wait : std::min(timeout, wait);
     }
     if (progressMoving()) {
@@ -407,6 +479,18 @@ void App::waitForEvents() {
         throw std::runtime_error(std::format("poll failed: {}", std::strerror(errno)));
     }
 
+    if (char which = 0; fds[26].revents & POLLIN && read(endPipe[0], &which, 1) == 1) {
+        // Monitors that idling switched off come on again first; then it ends as the signal asks.
+        wl_display_cancel_read(display_);
+        idle_.reset();
+        if (displays_) {
+            displays_->goBack();  // a setup being tried is not left behind
+            displays_->finish();
+        }
+        wl_display_roundtrip(display_);
+        signal(which, SIG_DFL);
+        raise(which);
+    }
     if (fds[0].revents & (POLLIN | POLLERR | POLLHUP)) {
         if (wl_display_read_events(display_) < 0) lost();
     } else {
@@ -429,6 +513,10 @@ void App::waitForEvents() {
         checkVolume();
     }
     if (fds[22].revents & POLLIN) checkUsb();
+    if (fds[29].revents & POLLIN) {
+        ddc_->acknowledge();
+        if (panel_) panel_->requestRedraw();
+    }
     if (fds[23].revents & POLLIN && weather_ && weather_->collect()) {
         redrawAll();
         if (launcher_ && launcher_->isOpen()) launcher_->placesChanged();
@@ -458,7 +546,8 @@ void App::waitForEvents() {
     if (fds[15].revents & POLLIN) {
         signalfd_siginfo info;
         bool wantSwitcher = false, wantLock = false, wantLauncher = false, wantClipboard = false;
-        bool wantOverview = false, wantCycle = false, wantCapture = false, wantRecord = false, wantReload = false, wantGame = false, wantAwake = false, wantEmoji = false;
+        bool wantOverview = false, wantCycle = false, wantCapture = false, wantRecord = false, wantReload = false, wantGame = false, wantAwake = false, wantEmoji = false, wantPick = false, wantSettings = false;
+        int brighter = 0;
         while (read(signalFd_, &info, sizeof info) == static_cast<ssize_t>(sizeof info)) {
             if (info.ssi_signo == SIGUSR2) wantLock = true;
             else if (info.ssi_signo == static_cast<std::uint32_t>(SIGRTMIN)) wantLauncher = true;
@@ -471,17 +560,27 @@ void App::waitForEvents() {
             else if (info.ssi_signo == static_cast<std::uint32_t>(SIGRTMIN + 7)) wantGame = true;
             else if (info.ssi_signo == static_cast<std::uint32_t>(SIGRTMIN + 8)) wantAwake = true;
             else if (info.ssi_signo == static_cast<std::uint32_t>(SIGRTMIN + 9)) wantEmoji = true;
+            else if (info.ssi_signo == static_cast<std::uint32_t>(SIGRTMIN + 10)) wantPick = true;
+            else if (info.ssi_signo == static_cast<std::uint32_t>(SIGRTMIN + 11)) ++brighter;
+            else if (info.ssi_signo == static_cast<std::uint32_t>(SIGRTMIN + 12)) --brighter;
+            else if (info.ssi_signo == static_cast<std::uint32_t>(SIGRTMIN + 14)) wantSettings = true;
+            else if (info.ssi_signo == static_cast<std::uint32_t>(SIGRTMIN + 13)) gameHold_.add(info.ssi_int);
             else wantSwitcher = true;
         }
         if (wantLock) lock();
-        if (wantSwitcher && !lock_) openSwitcher("");
-        if (wantLauncher && !lock_) openLauncher("");
-        if (wantClipboard && !lock_) openLauncher("", ":clip");
-        if (wantEmoji && !lock_) openLauncher("", ":emoji");
-        if (wantOverview && !lock_) openOverview(false);
-        if (wantCycle && !lock_) openOverview(true);
-        if (wantCapture && !lock_) openCapture();
-        if (wantRecord && !lock_) toggleRecording();
+        // Nothing opens over the lock screen or a password prompt.
+        const bool free = !lock_ && !(prompt_ && prompt_->isOpen());
+        if (wantSwitcher && free) openSwitcher("");
+        if (wantLauncher && free) openLauncher("");
+        if (wantClipboard && free) openLauncher("", ":clip");
+        if (wantEmoji && free) openLauncher("", ":emoji");
+        if (wantPick && free) openPicker();
+        if (wantSettings && free) openSettings(true);
+        if (brighter != 0) stepBrightness(brighter);
+        if (wantOverview && free) openOverview(false);
+        if (wantCycle && free) openOverview(true);
+        if (wantCapture && free) openCapture();
+        if (wantRecord && free) toggleRecording();
         if (wantGame) toggleGameMode();
         if (wantAwake) toggleCaffeine();
         if (wantReload) {
@@ -503,6 +602,7 @@ void App::waitForEvents() {
     }
     if (fds[16].revents & POLLIN && backdrops_->collect() && lock_) lock_->backdropsChanged();
     if (fds[17].revents & POLLIN && lock_) lock_->collectAuth();
+    if (fds[25].revents & (POLLIN | POLLERR | POLLHUP) && polkit_ && polkit_->readHelper()) syncPrompt(true);
     if (lock_ && lock_->done()) {
         const bool wasLocked = lock_->locked();
         lock_.reset();
@@ -518,6 +618,7 @@ void App::waitForEvents() {
         }
     }
     if (launcher_) launcher_->blinkTick();
+    tickSettings();
     if (nextTick_ && std::chrono::steady_clock::now() >= *nextTick_) tickProgress();
     // A panel that has finished sliding out goes now, outside its own drawing.
     if (panel_ && panel_->finished()) {
@@ -530,6 +631,7 @@ void App::waitForEvents() {
     }
     if (input_) input_->repeatTick();
     if (song_) song_->tick();
+    if (prompt_ && prompt_->finished()) prompt_.reset();
     if (switcher_ && switcher_->finished()) switcher_.reset();
     if (launcher_ && launcher_->finished()) launcher_.reset();
     if (windowCapture_) {
@@ -655,8 +757,9 @@ sun::Clock::time_point App::nightNow() const {
 // players, the visualizer); the springs are told here, and the memory the popups used is given back at once.
 void App::updateGameMode() {
     const bool fullscreen = wm_ && wm_->focusedFullscreen() && !lock_;
-    if (!fullscreen) gameSuppressed_ = false;
-    const bool automatic = Settings::get().gameModeAuto() && fullscreen && !gameSuppressed_;
+    gameHold_.collect();
+    if (!fullscreen && !gameHold_.active()) gameSuppressed_ = false;
+    const bool automatic = ((Settings::get().gameModeAuto() && fullscreen) || gameHold_.active()) && !gameSuppressed_;
     const bool on = gameManual_ || automatic;
     if (on == gameOn_) return;
     gameOn_ = on;
@@ -677,7 +780,7 @@ void App::updateGameMode() {
             }
         }
     }
-    std::fprintf(stderr, "game mode %s%s\n", on ? "on" : "off", on ? (gameManual_ ? " (by hand)" : " (fullscreen window)") : "");
+    std::fprintf(stderr, "game mode %s%s\n", on ? "on" : "off", on ? (gameManual_ ? " (by hand)" : gameHold_.active() ? " (a game asked for it)" : " (fullscreen window)") : "");
     Spring::setInstant(on);
     if (on) trimAt_ = std::chrono::steady_clock::now();
     redrawAll();
@@ -685,9 +788,9 @@ void App::updateGameMode() {
 
 void App::toggleGameMode(bool announce) {
     if (gameOn_) {
-        // Off, also when a fullscreen window started it: it stays off until that window is gone.
+        // Off, also when a fullscreen window or a game started it: it stays off until that is gone.
         gameManual_ = false;
-        gameSuppressed_ = wm_ && wm_->focusedFullscreen();
+        gameSuppressed_ = (wm_ && wm_->focusedFullscreen()) || gameHold_.active();
     } else {
         gameManual_ = true;
     }
@@ -1015,6 +1118,207 @@ void App::checkUsb() {
         shown.subtitle = std::string(event.added ? "Connected" : "Disconnected");
         showOsd(shown);
     }
+}
+
+// ---- Brightness -------------------------------------------------------------------------------
+
+std::optional<float> App::brightness(const std::string& output) const {
+    const std::vector<Ddc::Monitor> monitors = ddc_ ? ddc_->monitors() : std::vector<Ddc::Monitor>{};
+    const bool laptop = output.starts_with("eDP") || output.starts_with("LVDS");
+    if (backlight_.available && (laptop || monitors.empty())) return backlight_.value;
+    for (const Ddc::Monitor& monitor : monitors)
+        if (monitor.connector == output) return monitor.level;
+    if (!Settings::get().brightnessTogether()) return std::nullopt;
+    if (backlight_.available) return backlight_.value;
+    if (!monitors.empty()) return monitors.front().level;
+    return std::nullopt;
+}
+
+void App::setBrightness(const std::string& output, float level) {
+    level = std::clamp(level, 0.0f, 1.0f);
+    const bool together = Settings::get().brightnessTogether();
+    const bool laptop = output.starts_with("eDP") || output.starts_with("LVDS");
+    if (backlight_.available && (together || laptop || !ddc_ || ddc_->monitors().empty())) {
+        backlight_.value = level;
+        backlightPending_ = true;
+        flushBacklight();
+    }
+    if (ddc_) ddc_->set(together ? std::string{} : output, level);
+}
+
+void App::lookAtBrightness() {
+    if (!backlightPending_) backlight_ = sys::readBacklight();
+    if (ddc_) ddc_->look();
+}
+
+int App::brightnessWait() const {
+    if (!backlightPending_) return -1;
+    const auto left = std::chrono::ceil<std::chrono::milliseconds>(backlightWritten_ + std::chrono::milliseconds(60) - std::chrono::steady_clock::now());
+    return std::max(0, static_cast<int>(left.count()));
+}
+
+// The backlight is set by a program, so while dragging it is run at most every so often and once more
+// at the end.
+void App::flushBacklight() {
+    if (!backlightPending_ || brightnessWait() > 0) return;
+    backlightPending_ = false;
+    backlightWritten_ = std::chrono::steady_clock::now();
+    const int percent = static_cast<int>(std::lround(std::max(backlight_.value, 0.01f) * 100));
+    if (percent == backlightSent_) return;
+    backlightSent_ = percent;
+    sys::setBacklight(backlight_.value);
+}
+
+void App::stepBrightness(int direction) {
+    const std::string focused = wm_ ? wm_->focusedMonitor() : std::string{};
+    const std::optional<float> before = brightness(focused);
+    if (!before) {
+        showOsd({OsdEvent::Kind::Card, "\U000F00DF", "Brightness cannot be set", "See the log for why", 0, false, false});
+        return;
+    }
+    // To a round number, so that the steps up and down meet.
+    const float level = std::clamp(std::round(*before * 20 + static_cast<float>(direction)) / 20, 0.0f, 1.0f);
+    setBrightness(focused, level);
+    if (panel_ && panel_->isOpen()) {
+        panel_->requestRedraw();
+        return;
+    }
+    OsdEvent event{};
+    event.kind = OsdEvent::Kind::Volume;
+    event.glyph = "\U000F00DF";
+    event.level = level;
+    showOsd(event);
+}
+
+// ---- Drives -----------------------------------------------------------------------------------
+
+void App::checkDrives() {
+    if (!drives_) return;
+    // The buttons on a drive's notification.
+    if (notifications_)
+        for (const auto& [id, key] : notifications_->takeInvoked()) {
+            const auto found = noteDrives_.find(id);
+            if (found == noteDrives_.end()) continue;
+            const auto [drive, volume] = found->second;
+            if (key == "eject") drives_->eject(drive);
+            else drives_->open(volume);
+        }
+    if (drives_->process() && panel_) panel_->requestRedraw();
+    for (const Drives::Event& event : drives_->take()) {
+        const auto withdraw = [&] {
+            const auto note = driveNotes_.find(event.drive);
+            if (note == driveNotes_.end()) return;
+            if (notifications_) notifications_->withdraw(note->second);
+            noteDrives_.erase(note->second);
+            driveNotes_.erase(note);
+            notificationsChanged();
+        };
+        switch (event.kind) {
+            case Drives::Event::Kind::Arrived: {
+                if (Settings::get().driveMount())
+                    for (const Drives::Volume& volume : drives_->volumes())
+                        if (volume.drive == event.drive && !volume.locked) drives_->open(volume.id, true);
+                if (!notifications_) break;
+                Notification note;
+                note.app = "Drives";
+                note.summary = event.name;
+                note.body = event.detail;
+                note.icon = notifications_->iconNamed("drive-removable-media-usb");
+                note.actions = {{"default", "Open"}, {"open", "Open"}, {"eject", "Eject"}};
+                const std::uint32_t id = notifications_->post(std::move(note), 8000);
+                driveNotes_[event.drive] = id;
+                noteDrives_[id] = {event.drive, event.volume};
+                notificationsChanged();
+                break;
+            }
+            case Drives::Event::Kind::Left: withdraw(); break;
+            case Drives::Event::Kind::Open:
+                launchCommand({"xdg-open", event.detail});
+                if (panel_) panel_->close();
+                break;
+            case Drives::Event::Kind::Ejected:
+                withdraw();
+                showOsd({OsdEvent::Kind::Card, "\U000F01EA", event.name, "Safe to unplug", 0, false, true});
+                break;
+            case Drives::Event::Kind::Failed:
+                showOsd({OsdEvent::Kind::Card, "\U000F01EA", event.name, event.detail, 0, false, false});
+                break;
+        }
+    }
+}
+
+// ---- The colour picker ------------------------------------------------------------------------
+
+void App::openPicker() {
+    if (picking()) {
+        pickerDone_ = true;
+        return;
+    }
+    if (!screencopy_ || !shm_) {
+        showOsd({OsdEvent::Kind::Card, "\U000F020A", "Cannot pick colours", "The compositor has no wlr-screencopy", 0, false, false});
+        return;
+    }
+    bool popups = panel_ || launcher_ || switcher_ || overview_ || song_;
+    for (const auto& output : outputs_)
+        if (output->bar && output->bar->popupOpen()) popups = true;
+    overview_.reset();
+    backdropCapture_.reset();
+    capture_.reset();
+    clearForFullScreen();
+    osd_.reset();
+    pickWaiting_ = true;
+    // As for a screenshot: popups on their way out are not part of the picture.
+    pickAt_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(popups ? 320 : 0);
+}
+
+void App::tickPicker() {
+    const auto now = std::chrono::steady_clock::now();
+    if (pickerDone_) {
+        pickerDone_ = pickWaiting_ = pickBlank_ = false;
+        pickFrames_.clear();
+        pickers_.clear();
+        return;
+    }
+    if (pickWaiting_ && now >= pickAt_) {
+        pickWaiting_ = false;
+        for (const auto& output : outputs_) pickers_.push_back(std::make_unique<Picker>(*this, output->handle, output->name));
+        pickBlank_ = true;
+        pickAt_ = now + std::chrono::milliseconds(150);  // for the cursor to be gone
+        return;
+    }
+    if (pickBlank_ && now >= pickAt_) {
+        pickBlank_ = false;
+        for (const auto& output : outputs_)
+            pickFrames_.emplace_back(output->name, std::make_unique<OutputCapture>(shm_, shmFormats_, screencopy_, output->handle));
+        pickAt_ = now + std::chrono::milliseconds(1500);
+    }
+    if (pickFrames_.empty()) return;
+    // All of them together, so that no monitor shows another's picker.
+    if (now < pickAt_ && !std::ranges::all_of(pickFrames_, [](const auto& frame) { return frame.second->finished(); })) return;
+    for (const auto& [name, frame] : pickFrames_) {
+        if (!frame->finished() || !frame->frame().data) continue;
+        const OutputCapture::Frame& f = frame->frame();
+        std::shared_ptr<Image> picture = capture::toImage(f.data, f.width, f.height, f.stride, f.format, f.flipped, 16384, newImageId(), 1);
+        for (const auto& picker : pickers_)
+            if (picture && picker->outputName() == name) picker->show(std::move(picture));
+    }
+    pickFrames_.clear();
+    std::erase_if(pickers_, [](const auto& picker) { return picker->hidesCursor(); });  // got no picture
+    if (pickers_.empty()) showOsd({OsdEvent::Kind::Card, "\U000F020A", "Could not capture the screen", "", 0, false, false});
+}
+
+void App::pickedColour(const Colour& colour) {
+    if (pickerDone_) return;
+    const std::string written = colour.written(Settings::get().colorFormat());
+    launchCommand({"wl-copy", "--", written});
+    LauncherPrefs().recordColour(colour.hex());
+    std::fprintf(stderr, "picked %s\n", colour.hex().c_str());
+    OsdEvent event{};
+    event.title = written;
+    event.subtitle = "Copied";
+    event.swatch = theme::Color{static_cast<float>(colour.r) / 255.0f, static_cast<float>(colour.g) / 255.0f, static_cast<float>(colour.b) / 255.0f, 1.0f};
+    showOsd(event);
+    pickerDone_ = true;
 }
 
 void App::checkLocks() {
@@ -1461,6 +1765,8 @@ int App::captureWait() const {
         wait = wait < 0 ? ms : std::min(wait, ms);
     };
     if (freezeWaiting_) soon(freezeAt_);
+    if (pickWaiting_ || pickBlank_ || !pickFrames_.empty()) soon(pickAt_);
+    if (pickerDone_) soon(now);
     if (freeze_) soon(freezeDeadline_);
     if (capture_) {
         const int own = capture_->timeout();
@@ -1541,6 +1847,10 @@ void App::lock() {
     if (notifications_) notifications_->hideAllToasts();
     toasts_.reset();
     song_.reset();
+    prompt_.reset();  // a question that waits is asked again after unlocking
+    pickers_.clear();
+    pickFrames_.clear();
+    pickWaiting_ = pickBlank_ = false;
     try {
         lock_ = std::make_unique<Lock>(*this);
     } catch (const std::exception& error) {
@@ -1548,6 +1858,33 @@ void App::lock() {
         lock_.reset();
     }
     redrawAll();
+}
+
+// Password prompts wait while the screen is locked: nobody could answer them there.
+void App::syncPrompt(bool changed) {
+    const bool wanted = polkit_ && polkit_->current() && !lock_;
+    if (!wanted) {
+        if (prompt_) prompt_->close();
+        return;
+    }
+    if (prompt_) {
+        if (!prompt_->isOpen()) prompt_->reopen();
+        else if (changed) prompt_->changed();
+        return;
+    }
+    const std::string focused = wm_ ? wm_->focusedMonitor() : std::string{};
+    Output* chosen = nullptr;
+    for (auto& output : outputs_)
+        if (!chosen || output->name == focused) chosen = output.get();
+    if (!chosen) return;
+    // It takes the keyboard, so nothing else of the shell that wants it stays open.
+    clearForFullScreen();
+    if (overview_) overview_->close();
+    capture_.reset();
+    pickers_.clear();
+    pickFrames_.clear();
+    pickWaiting_ = pickBlank_ = false;
+    prompt_ = std::make_unique<Prompt>(*this, chosen->handle, chosen->name);
 }
 
 void App::lockReached() {
@@ -1565,6 +1902,19 @@ void App::dismissPopups() {
         lock_->clear();
         return;
     }
+    if (prompt_ && prompt_->isOpen()) {
+        prompt_->dismiss();
+        syncPrompt(true);
+        return;
+    }
+    if (picking()) {
+        closePicker();
+        return;
+    }
+    if (settingsWindow_ && settingsKeyboard_) {
+        settingsWindow_->dismiss();
+        return;
+    }
     if (launcher_) launcher_->dismiss();
     if (switcher_) switcher_->dismiss();
     if (overview_) overview_->dismiss();
@@ -1575,9 +1925,94 @@ void App::dismissPopups() {
     }
 }
 
+void App::openSettings(bool toggle) {
+    if (!windowShell_ || lock_) return;
+    if (settingsWindow_) {
+        // A window that is open somewhere else comes to the front; the compositor finds it.
+        if (toggle && settingsKeyboard_) {
+            settingsWindow_->close();
+            return;
+        }
+        if (wm_) {
+            for (const auto& client : wm_->clients())
+                if (client.appId == SettingsWindow::appId) wm_->focusClient(client.address);
+        }
+        return;
+    }
+    closePanel();
+    if (displays_) displays_->look();
+    settingsWindow_ = std::make_unique<SettingsWindow>(*this);
+}
+
+void App::forgetDisplays() {
+    if (!displays_) return;
+    displays_->forget();
+    // The compositor has to notice first that this let go of the monitors.
+    configAt_ = std::chrono::steady_clock::now() + 250ms;
+}
+
+void App::settingChanged(const std::string& key) {
+    if (key.starts_with("clipboard")) clipboard_->applyLimits();
+    redrawAll();
+}
+
+void App::keyboardMoved(const wl_surface* surface) {
+    const bool here = settingsWindow_ && surface && settingsWindow_->surface() == surface;
+    if (here == settingsKeyboard_) return;
+    settingsKeyboard_ = here;
+    if (settingsWindow_) settingsWindow_->keyboard(here);
+}
+
+// The monitors' setup and the window that shows it.
+void App::tickSettings() {
+    if (displays_) {
+        displays_->process();
+        if (wm_ && wm_->takeReloaded()) displays_->configReloaded();
+        displays_->tick();
+        if (configAt_ && std::chrono::steady_clock::now() >= *configAt_) {
+            configAt_.reset();
+            if (wm_) wm_->reloadConfig();
+            displays_->lookSoon();
+        }
+    }
+    if (!settingsWindow_) return;
+    if (settingsWindow_->closed()) {
+        settingsKeyboard_ = false;
+        settingsWindow_.reset();
+        trimAt_ = std::chrono::steady_clock::now() + 2s;
+        return;
+    }
+    static unsigned settingsSeen = 0;
+    const unsigned revision = displays_ ? displays_->revision() : 0;
+    const bool counting = displays_ && displays_->state() == Displays::State::Trial;
+    if (revision != displaysSeen_ || Settings::get().revision() != settingsSeen || counting) {
+        displaysSeen_ = revision;
+        settingsSeen = Settings::get().revision();
+        settingsWindow_->refresh();
+    }
+    settingsWindow_->blinkTick();
+}
+
 void App::typed(const KeyPress& press) {
     if (lock_) {
         lock_->typed(press);
+        return;
+    }
+    if (prompt_ && prompt_->isOpen()) {
+        prompt_->typed(press);
+        return;
+    }
+    if (!pickers_.empty()) {
+        // The one the pointer is on; the keyboard may be with another.
+        for (const auto& picker : pickers_)
+            if (picker->pointed() || picker == pickers_.back()) {
+                picker->typed(press);
+                break;
+            }
+        return;
+    }
+    if (settingsWindow_ && settingsKeyboard_) {
+        settingsWindow_->typed(press);
         return;
     }
     if (launcher_ && launcher_->isOpen()) {
@@ -1605,6 +2040,7 @@ void App::redrawEverything() {
     if (launcher_) launcher_->requestRedraw();
     if (overview_) overview_->requestRedraw();
     if (capture_) capture_->requestRedraw();
+    if (prompt_) prompt_->requestRedraw();
     if (osd_) osd_->requestRedraw();
     if (toasts_) toasts_->requestRedraw();
 }
@@ -1782,6 +2218,17 @@ void App::onGlobal(void* data, wl_registry* registry, std::uint32_t name, const 
     } else if (iface == ext_session_lock_manager_v1_interface.name) {
         app.sessionLocks_ = static_cast<ext_session_lock_manager_v1*>(
             bind(&ext_session_lock_manager_v1_interface, 1));
+    } else if (iface == ext_idle_notifier_v1_interface.name) {
+        app.idleNotifier_ = static_cast<ext_idle_notifier_v1*>(bind(&ext_idle_notifier_v1_interface, 1));
+    } else if (iface == xdg_wm_base_interface.name) {
+        static const xdg_wm_base_listener shellListener = {
+            .ping = [](void*, xdg_wm_base* shell, std::uint32_t serial) { xdg_wm_base_pong(shell, serial); },
+        };
+        app.windowShell_ = static_cast<xdg_wm_base*>(bind(&xdg_wm_base_interface, 5));
+        xdg_wm_base_add_listener(app.windowShell_, &shellListener, nullptr);
+    } else if (iface == zwlr_output_power_manager_v1_interface.name) {
+        app.outputPower_ =
+            static_cast<zwlr_output_power_manager_v1*>(bind(&zwlr_output_power_manager_v1_interface, 1));
     } else if (iface == wl_data_device_manager_interface.name) {
         app.dataManager_ =
             static_cast<wl_data_device_manager*>(bind(&wl_data_device_manager_interface, 3));
@@ -1795,12 +2242,13 @@ void App::onGlobal(void* data, wl_registry* registry, std::uint32_t name, const 
                            std::int32_t, std::int32_t, const char*, const char*, std::int32_t) {},
             .mode = [](void*, wl_output*, std::uint32_t, std::int32_t, std::int32_t,
                        std::int32_t) {},
-            .done = [](void*, wl_output*) {},
+            .done = [](void* d, wl_output*) { static_cast<Output*>(d)->app->monitorsChanged(); },
             .scale = [](void*, wl_output*, std::int32_t) {},
             .name = [](void* d, wl_output*, const char* n) { static_cast<Output*>(d)->name = n; },
             .description = [](void*, wl_output*, const char*) {},
         };
         auto output = std::make_unique<Output>();
+        output->app = &app;
         output->globalName = name;
         output->handle = static_cast<wl_output*>(bind(&wl_output_interface, 4));
         wl_output_add_listener(output->handle, &outputListener, output.get());
@@ -1816,10 +2264,16 @@ void App::onGlobal(void* data, wl_registry* registry, std::uint32_t name, const 
 
 void App::onGlobalRemove(void* data, wl_registry*, std::uint32_t name) {
     auto& app = *static_cast<App*>(data);
+    app.monitorsChanged();
     std::erase_if(app.outputs_, [&app, name](const auto& output) {
         if (output->globalName != name) return false;
         std::printf("%s: disconnected\n", output->name.c_str());
         if (app.lock_) app.lock_->removeOutput(output->handle);
+        if (app.idle_) app.idle_->outputRemoved(output->handle);
+        if (app.prompt_ && app.prompt_->outputName() == output->name) app.prompt_.reset();
+        std::erase_if(app.pickers_, [&](const auto& picker) { return picker->outputName() == output->name; });
+        std::erase_if(app.pickFrames_, [&](const auto& frame) { return frame.first == output->name; });
+        if (app.ddc_) app.ddc_->look();
         if (app.panel_ && app.panel_->outputName() == output->name) app.panel_.reset();
         if (app.switcher_ && app.switcher_->outputName() == output->name) app.switcher_.reset();
         if (app.overview_ && app.overview_->outputName() == output->name) app.overview_.reset();

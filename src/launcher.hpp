@@ -48,6 +48,9 @@ public:
     // The emoji and symbols picked on `:emoji`, newest first (without their skin tone).
     const std::vector<std::string>& recentEmoji() const { return emoji_; }
     void recordEmoji(const std::string& text);
+    // Colours picked from the screen, newest first, as "#rrggbb".
+    const std::vector<std::string>& colours() const { return colours_; }
+    void recordColour(const std::string& hex);
 
     // Reads the file again (after a restore from a backup).
     void reload();
@@ -65,6 +68,7 @@ private:
     std::map<std::string, Use> usage_;
     std::vector<Answer> answers_;
     std::vector<std::string> emoji_;
+    std::vector<std::string> colours_;
 };
 
 // The application launcher: a layer-shell surface in the middle of a monitor with a search bar
@@ -119,7 +123,7 @@ private:
     // One row as the launcher knows it: what it looks like and what Enter does.
     struct Row {
         LauncherRow view;
-        enum class Do { None, App, Copy, Window, Action, Web, Fill, Clip, Setting, ClearAnswers, Location, Backup, Emoji } what = Do::None;
+        enum class Do { None, App, Copy, Window, Action, Web, Fill, Clip, Setting, ClearAnswers, Location, Backup, Emoji, Pick } what = Do::None;
         int app = -1;      // an index into apps_
         std::size_t clip = 0;      // an index into the clipboard history
         std::size_t clipHash = 0;  // tells an entry apart after the history changed

@@ -90,7 +90,7 @@ private:
     // The player's cover and what is made from it.
     mutable const Image* coverOf_ = nullptr;
     mutable std::uint64_t lyricRowsId_ = 0;
-    mutable std::shared_ptr<const std::vector<std::array<int, 2>>> lyricRows_;
+    mutable std::shared_ptr<const std::vector<LyricRows>> lyricRows_;
     mutable std::shared_ptr<const Image> blurred_;
     mutable std::optional<CoverTint> tint_;
 };
