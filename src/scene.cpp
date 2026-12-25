@@ -4907,6 +4907,170 @@ Scene layoutLauncher(float width, float height, const LauncherState& state, cons
 // it): the clock, date and greeting on the left, status pills at the top right, a column of
 // cards at the right (who is logging in, what is playing, what arrived) centred on the
 // screen's height, and the session buttons in the bottom left corner.
+// Who logs in, as a badge 72 across.
+static void avatar(Builder& b, float cx, float cy, const std::string& user, float alpha) {
+    // The avatar: two rounded squares, one turned by 45 degrees, make a soft scalloped
+    // shape. Shapes cannot be rotated, so the turned one is stacked from thin strips.
+    const theme::Color fill = faded(theme::primaryContainer, alpha);
+    b.shapeOnScreen({cx - 28, cy - 28, 56, 56}, 18, fill);
+    constexpr float half = 28, corner = 18;
+    const float diagonal = (half - corner) * 1.41421356f;  // from the middle to a corner of the inner square
+    for (float y = -(diagonal + corner); y < diagonal + corner; y += 1.0f) {
+        float reach = 0;
+        for (float py = -diagonal; py <= diagonal; py += 0.5f) {
+            const float dy = y + 0.5f - py;
+            if (std::abs(dy) >= corner) continue;
+            reach = std::max(reach, (diagonal - std::abs(py)) + std::sqrt(corner * corner - dy * dy));
+        }
+        if (reach > 0.5f) b.shapeOnScreen({cx - reach, cy + y, reach * 2, 1.5f}, 0, fill);
+    }
+    std::string initials;
+    for (std::size_t i = 0; i < user.size() && initials.size() < 2; ++i) {
+        if ((static_cast<unsigned char>(user[i]) & 0xc0) == 0x80) continue;
+        initials += static_cast<char>(std::toupper(static_cast<unsigned char>(user[i])));
+    }
+    b.label({cx - 36, cy - 36, 72, 72}, initials.empty() ? glyphAccount : initials,
+            initials.empty() ? iconSized(theme::onPrimaryContainer, 32)
+                             : text(theme::weightBold, theme::onPrimaryContainer, 22), alpha);
+}
+
+Scene layoutGreeter(float width, float height, const GreeterState& state, const Interaction& ui) {
+    BarState dummy;
+    dummy.atBottom = false;
+    Builder b{dummy, ui, height, {}};
+    const float alpha = clamp01(state.present * 1.3f), lift = (1 - clamp01(state.present)) * 24;
+    constexpr float margin = 56, columnWidth = 420, gap = 14;
+    const auto measure = [&](const std::string& content, const TextStyle& style) {
+        return state.measure ? state.measure(content, style) : static_cast<float>(content.size()) * 7.0f;
+    };
+    // The wallpaper, then a veil that keeps everything readable over it.
+    b.scene.shapes.push_back({{0, 0, width, height}, 0.0f, theme::surface});
+    if (state.backdrop) b.scene.pictures.push_back({{0, 0, width, height}, 0, state.backdrop, state.fade, true});
+    b.scene.hits.push_back({{0, 0, width, height}, {ControlKind::Panel}});
+    b.layer = &b.scene.list;
+    b.shapeOnScreen({0, 0, width, height}, 0, faded(theme::surface, 0.45f));
+
+    // The clock, as on the lock screen.
+    {
+        const float size = std::min(height * 0.14f, 150.0f), line = 1.25f * size, inner = 2 * line - 0.36f * size;
+        const float top = (height - (inner + 4 + 27.5f)) / 2 + lift, wide = std::max(200.0f, width * 0.4f);
+        const auto row = [&](float centre, float tall, const std::string& content, const TextStyle& style) {
+            b.label({margin, centre - tall / 2, wide, tall}, content, style, alpha, true);
+        };
+        row(top + line / 2 - 0.05f * size, line, state.hours, text(theme::weightBold, theme::onSurface, static_cast<int>(size)));
+        row(top + (line - 0.36f * size) + line / 2 - 0.05f * size, line, state.minutes, text(theme::weightBold, theme::primary, static_cast<int>(size)));
+        row(top + inner + 4 + 14, 27.5f, state.date, text(theme::weightText, theme::onSurface, 22));
+    }
+
+    // The card: who, a word about how it goes, and the field.
+    const float x = std::round(std::max(margin / 2, width - margin - columnWidth));
+    const bool hasNote = !state.note.empty();
+    const float cardHeight = 20 + 72 + 8 + 32 + (hasNote ? 6 + 18 : 0) + 16 + 52 + 20, rowHeight = 52, powerHeight = 44;
+    const float total = cardHeight + gap + rowHeight + gap + powerHeight;
+    const Rect card{std::round(x + state.shake), std::round((height - total) / 2 + lift), columnWidth, cardHeight};
+    b.shapeOnScreen(card, theme::shapeXl, faded(theme::surfaceContainerHigh, 0.92f * alpha));
+    avatar(b, card.x + columnWidth / 2, card.y + 20 + 36, state.user, alpha);
+
+    // The name is a button that opens the list of people.
+    const std::string name = state.user.empty() ? "Someone else" : state.user;
+    const TextStyle nameStyle = text(theme::weightBold, theme::onSurface, 20);
+    const float nameWidth = std::min(measure(name, nameStyle) + 2, columnWidth - 120);
+    const Control who{ControlKind::GreeterAccounts};
+    const Rect nameBox{card.x + (columnWidth - nameWidth - 56) / 2, card.y + 100, nameWidth + 56, 32};
+    b.buttonOnScreen(who, nameBox, 16, faded(theme::surfaceContainerHighest, state.accountsOpen ? alpha : 0.0f), theme::onSurface);
+    b.label({nameBox.x + 16, nameBox.y, nameWidth, 32}, name, nameStyle, alpha, true);
+    b.label({nameBox.x + 16 + nameWidth + 6, nameBox.y, 20, 32}, state.accountsOpen ? "\U000F0143" : "\U000F0140", iconSized(theme::onSurfaceVariant, 18), alpha);
+    if (hasNote)
+        b.label({card.x + 20, nameBox.y + 32 + 6, columnWidth - 40, 18}, state.note,
+                text(theme::weightText, state.bad ? theme::error : theme::onSurfaceVariant, theme::textMd), alpha);
+
+    const Rect field{card.x + 20, card.y + cardHeight - 20 - 52, columnWidth - 40, 52};
+    b.shapeOnScreen(field, 26, faded(state.bad ? theme::error : theme::primary, alpha));
+    b.shapeOnScreen({field.x + 2, field.y + 2, field.width - 4, field.height - 4}, 24, faded(theme::surfaceContainerHighest, alpha));
+    b.label({field.x + 8, field.y, 36, field.height}, !state.visible ? glyphLock : state.asksName ? glyphAccount : "\U000F0306", iconSized(theme::onSurfaceVariant, 18), alpha);
+    constexpr float textLeft = 8 + 36 + 2;
+    const float room = field.width - textLeft - 56 - (state.capsLock ? 48 : 0);
+    if (state.typed == 0) {
+        b.shapeOnScreen({field.x + textLeft, field.y + 16, 2, 20}, 1, faded(theme::primary, alpha));
+        b.label({field.x + textLeft + 4, field.y, room, field.height}, state.placeholder, text(theme::weightText, theme::onSurfaceVariant, 16), alpha, true);
+    } else if (state.visible) {
+        const TextStyle style = text(theme::weightText, theme::onSurface, 16);
+        const float wide = std::min(measure(state.text, style), room);
+        b.label({field.x + textLeft, field.y, room, field.height}, state.text, style, alpha, true);
+        b.shapeOnScreen({field.x + textLeft + wide + 2, field.y + 16, 2, 20}, 1, faded(theme::primary, alpha));
+    } else {
+        const int shown = std::min(state.typed, static_cast<int>(room / 15));
+        for (int i = 0; i < shown; ++i)
+            b.shapeOnScreen({field.x + textLeft + 1 + static_cast<float>(i) * 15, field.y + (field.height - 13) / 2, 13, 13}, 6.5f, faded(theme::onSurface, alpha));
+    }
+    const Rect submit{field.x + field.width - 6 - 40, field.y + 6, 40, 40};
+    const Control go{ControlKind::LockSubmit};
+    b.buttonOnScreen(go, submit, b.pressedRadius(go, 20, theme::shapeSm), faded(theme::primary, alpha), theme::onPrimary);
+    b.label(submit, "\U000F0054", iconSized(theme::onPrimary, 20), alpha);
+    if (state.capsLock) b.label({submit.x - 52, field.y, 48, field.height}, "CAPS", text(theme::weightBold, theme::tertiary, theme::textSm), alpha);
+
+    // What is started.
+    const Rect session{x, card.y + cardHeight + gap, columnWidth, rowHeight};
+    const Control which{ControlKind::GreeterSessions};
+    b.buttonOnScreen(which, session, b.pressedRadius(which, 26, theme::shapeMd), faded(theme::surfaceContainerHigh, 0.92f * alpha), theme::onSurface);
+    b.label({session.x + 16, session.y, 24, rowHeight}, "\U000F0379", iconSized(theme::primary, 20), alpha);
+    b.label({session.x + 50, session.y, 70, rowHeight}, "Session", text(theme::weightText, theme::onSurfaceVariant, theme::textMd), alpha, true);
+    b.label({session.x + 120, session.y, columnWidth - 170, rowHeight}, state.session, text(theme::weightBold, theme::onSurface, theme::textMd), alpha, true);
+    b.label({session.x + columnWidth - 42, session.y, 24, rowHeight}, state.sessionsOpen ? "\U000F0143" : "\U000F0140", iconSized(theme::onSurfaceVariant, 20), alpha);
+
+    // The machine: the first click asks, the second does it.
+    static const struct { const char *id, *glyph, *name, *ask; } machine[3] = {{"suspend", "\U000F04B2", "Sleep", "Sleep?"},
+                                                                              {"reboot", "\U000F0709", "Restart", "Restart?"},
+                                                                              {"poweroff", "\U000F0425", "Shut down", "Shut down?"}};
+    const float third = (columnWidth - 2 * 4) / 3;
+    for (int i = 0; i < 3; ++i) {
+        const Rect rect{x + static_cast<float>(i) * (third + 4), session.y + rowHeight + gap, third, powerHeight};
+        const Control control{ControlKind::PowerAction, machine[i].id};
+        const float asked = clamp01(state.armed[static_cast<std::size_t>(i)]);
+        const float outer = 22, near = lerp(8.0f, 22.0f, asked);
+        const theme::Color fill = theme::mix(theme::surfaceContainerHigh, theme::errorContainer, asked);
+        const theme::Color ink = asked > 0.5f ? theme::onErrorContainer : theme::onSurface;
+        b.buttonOnScreen(control, rect, Radii{i == 0 ? outer : near, i == 2 ? outer : near, i == 2 ? outer : near, i == 0 ? outer : near}, faded(fill, lerp(0.92f, 1.0f, asked) * alpha), ink);
+        const std::string label = asked > 0.5f ? machine[i].ask : machine[i].name;
+        const TextStyle style = text(theme::weightBold, ink, theme::textMd);
+        const float wide = measure(label, style) + 2, from = rect.x + (rect.width - wide - 24) / 2;
+        b.label({from, rect.y, 18, powerHeight}, machine[i].glyph, iconSized(ink, 16), alpha);
+        b.label({from + 24, rect.y, wide, powerHeight}, label, style, alpha, true);
+    }
+    if (state.preview)
+        b.label({x, session.y + rowHeight + gap + powerHeight + 12, columnWidth, 18}, "Preview \u00b7 any password works, \u201cwrong\u201d does not \u00b7 Esc leaves",
+                text(theme::weightText, theme::onSurface, theme::textSm), alpha);
+
+    // The open list, over everything.
+    if (!state.items.empty()) {
+        b.layer = &b.scene.top;
+        const int count = static_cast<int>(state.items.size()), shown = std::min(count, greeterRows);
+        const float itemHeight = 42, pad = 6, tall = static_cast<float>(shown) * (itemHeight + 2) - 2 + 2 * pad;
+        const float wide = state.accountsOpen ? 300.0f : columnWidth;
+        Rect box{state.accountsOpen ? card.x + (columnWidth - wide) / 2 : x, state.accountsOpen ? nameBox.y + 36 : session.y + rowHeight + 6, wide, tall};
+        if (box.y + tall > height - 12) box.y = std::max(12.0f, (state.accountsOpen ? nameBox.y : session.y) - 6 - tall);
+        b.shapeOnScreen({box.x - 1, box.y - 1, box.width + 2, box.height + 2}, theme::shapeLg + 1, theme::outlineVariant);
+        b.shapeOnScreen(box, theme::shapeLg, theme::surfaceContainerHighest);
+        b.scene.hits.push_back({box, {ControlKind::Panel}});
+        const int first = std::clamp(state.first, 0, count - shown);
+        for (int i = 0; i < shown; ++i) {
+            const int at = first + i;
+            const Rect row{box.x + pad, box.y + pad + static_cast<float>(i) * (itemHeight + 2), box.width - 2 * pad - (count > shown ? 8 : 0), itemHeight};
+            const Control control{ControlKind::GreeterItem, std::to_string(at)};
+            const bool on = at == state.chosen, marked = at == state.cursor;
+            const theme::Color ink = on ? theme::onSecondaryContainer : theme::onSurface;
+            b.buttonOnScreen(control, row, theme::shapeMd, on ? theme::secondaryContainer : marked ? theme::mix(theme::surfaceContainerHighest, theme::onSurface, 0.1f) : theme::surfaceContainerHighest, ink);
+            b.label({row.x + 14, row.y, row.width - 48, itemHeight}, state.items[static_cast<std::size_t>(at)], text(theme::weightBold, ink, theme::textMd), 1, true);
+            if (on) b.label({row.x + row.width - 32, row.y, 20, itemHeight}, "\U000F012C", iconSized(ink, 16), 1);
+        }
+        if (count > shown) {
+            const float track = tall - 2 * pad, thumb = track * static_cast<float>(shown) / static_cast<float>(count);
+            b.shapeOnScreen({box.x + box.width - pad - 4, box.y + pad + (track - thumb) * static_cast<float>(first) / static_cast<float>(count - shown), 4, thumb}, 2, theme::outline);
+        }
+    }
+    return b.scene;
+}
+
 Scene layoutLock(float width, float height, const LockState& state, const Interaction& ui) {
     BarState dummy;
     dummy.atBottom = false;
@@ -5053,32 +5217,7 @@ Scene layoutLock(float width, float height, const LockState& state, const Intera
     const Rect login{std::round(columnX + state.shake), std::round(next), columnWidth, loginHeight};
     b.shapeOnScreen(login, theme::shapeXl, faded(theme::surfaceContainerHigh, 0.88f * alpha));
     b.scene.pills.push_back(login);
-    {
-        // The avatar: two rounded squares, one turned by 45 degrees, make a soft scalloped
-        // shape. Shapes cannot be rotated, so the turned one is stacked from thin strips.
-        const float cx = login.x + columnWidth / 2, cy = login.y + 20 + 36;
-        const theme::Color fill = faded(theme::primaryContainer, alpha);
-        b.shapeOnScreen({cx - 28, cy - 28, 56, 56}, 18, fill);
-        constexpr float half = 28, corner = 18;
-        const float diagonal = (half - corner) * 1.41421356f;  // from the middle to a corner of the inner square
-        for (float y = -(diagonal + corner); y < diagonal + corner; y += 1.0f) {
-            float reach = 0;
-            for (float py = -diagonal; py <= diagonal; py += 0.5f) {
-                const float dy = y + 0.5f - py;
-                if (std::abs(dy) >= corner) continue;
-                reach = std::max(reach, (diagonal - std::abs(py)) + std::sqrt(corner * corner - dy * dy));
-            }
-            if (reach > 0.5f) b.shapeOnScreen({cx - reach, cy + y, reach * 2, 1.5f}, 0, fill);
-        }
-        std::string initials;
-        for (std::size_t i = 0; i < state.user.size() && initials.size() < 2; ++i) {
-            if ((static_cast<unsigned char>(state.user[i]) & 0xc0) == 0x80) continue;
-            initials += static_cast<char>(std::toupper(static_cast<unsigned char>(state.user[i])));
-        }
-        b.label({cx - 36, cy - 36, 72, 72}, initials.empty() ? glyphAccount : initials,
-                initials.empty() ? iconSized(theme::onPrimaryContainer, 32)
-                                 : text(theme::weightBold, theme::onPrimaryContainer, 22), alpha);
-    }
+    avatar(b, login.x + columnWidth / 2, login.y + 20 + 36, state.user, alpha);
     const float nameTop = login.y + 20 + 72 + 8;
     b.label({login.x + 20, nameTop, columnWidth - 40, 25}, state.user, text(theme::weightBold, theme::onSurface, 20),
             alpha);

@@ -176,6 +176,10 @@ enum class ControlKind {
     ShareRemember,
     ShareCancel,
     ShareGo,
+    // The login screen: its two lists, and an entry of the open one; the id is its number.
+    GreeterAccounts,
+    GreeterSessions,
+    GreeterItem,
 };
 
 // Something the pointer can be over.

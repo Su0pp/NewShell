@@ -64,6 +64,7 @@ void usage(std::FILE* to) {
     std::fprintf(to, "  %-22s %s\n", "game-mode hold <pid>", "keep game mode on for as long as that program runs");
     std::fprintf(to, "  %-22s %s\n", "backup [file]", "save settings, favourites, muted apps and wallpaper choices to one file");
     std::fprintf(to, "  %-22s %s\n", "restore <file>", "put such a file back (the running shell picks it up at once)");
+    std::fprintf(to, "  %-22s %s\n", "greeter", "the login screen: preview, setup, remove");
     std::fprintf(to, "  %-22s %s\n", "icon <class> [pid]", "show how a window's icon is looked for (class and pid: hyprctl clients)");
 }
 
@@ -117,6 +118,12 @@ std::vector<pid_t> shells() {
 }
 
 }  // namespace
+
+bool tellShells(int offset) {
+    const std::vector<pid_t> running = shells();
+    for (const pid_t pid : running) kill(pid, SIGRTMIN + offset);
+    return !running.empty();
+}
 
 bool isCommand(int argc, char** argv) {
     return argc > 1 && argv[1][0] != '-';

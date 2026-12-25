@@ -1,5 +1,7 @@
 # NewShell
 
+[![Build](https://github.com/Su0pp/NewShell/actions/workflows/build.yml/badge.svg)](https://github.com/Su0pp/NewShell/actions/workflows/build.yml)
+
 A Wayland desktop shell for **Hyprland** and **niri**, written from scratch in C++20. It draws everything
 itself with OpenGL ES (no Qt, GTK or Quickshell) in a Tokyo Night take on Material 3 Expressive:
 floating pills, spring motion and shapes that morph into one another.
@@ -93,6 +95,11 @@ picker, a screenshot tool and a handful of small helpers.
   notifications that arrived while locked, and power buttons. Locks on `loginctl lock-session`, the lid and
   before sleep.
 
+**Login screen**
+- A greeter for [greetd](https://git.sr.ht/~kennylevinsen/greetd) with the wallpaper and colours of your desktop: who
+  logs in, which Wayland session starts, sleep, restart and shut down. It remembers the last choice, and asks whatever PAM
+  asks, so a code after the password works too.
+
 **Wallpapers**
 - A carousel switcher with search and per-monitor choice. Still pictures, videos (mpvpaper), GIFs and
   animated WebP. Moving wallpapers pause while locked, on battery and in game mode.
@@ -131,12 +138,45 @@ picker, a screenshot tool and a handful of small helpers.
 
 ## Dependencies
 
-On Arch Linux and its derivatives:
+The package names are for Arch Linux and its derivatives. Install either the basics or everything: the second command
+includes the first.
+
+**The basics**, to build the shell and run it. Features whose programs are missing are hidden or say what they need, and
+those programs can be added later:
 
 ```sh
-sudo pacman -S --needed base-devel meson ninja wayland wayland-protocols libglvnd mesa libdrm \
-    pango cairo nlohmann-json systemd-libs curl gdk-pixbuf2 glib2 librsvg libpulse libxkbcommon pam
+sudo pacman -S --needed git base-devel meson ninja wayland wayland-protocols libglvnd mesa libdrm \
+    pango cairo nlohmann-json systemd-libs curl gdk-pixbuf2 glib2 librsvg libpulse libxkbcommon pam \
+    ttf-jetbrains-mono-nerd
 ```
+
+**Everything**, for all of the features:
+
+```sh
+sudo pacman -S --needed git base-devel meson ninja wayland wayland-protocols libglvnd mesa libdrm \
+    pango cairo nlohmann-json systemd-libs curl gdk-pixbuf2 glib2 librsvg libpulse libxkbcommon pam \
+    ttf-jetbrains-mono-nerd noto-fonts-emoji \
+    pipewire-pulse networkmanager bluez power-profiles-daemon udisks2 polkit greetd \
+    cava wl-clipboard xdg-utils wtype brightnessctl ddcutil awww ffmpeg \
+    gpu-screen-recorder tesseract tesseract-data-eng words
+```
+
+Then the programs for your compositor:
+
+```sh
+sudo pacman -S --needed hyprpaper hyprsunset xdg-desktop-portal-hyprland    # Hyprland
+sudo pacman -S --needed swaybg gammastep xdg-desktop-portal-gnome           # niri
+```
+
+Two things are not in Arch's own repositories:
+
+- `mpvpaper`, for video wallpapers, is in the AUR: `paru -S mpvpaper`, or with the AUR helper you use.
+- **Google Sans**, the text font: see [Fonts](#fonts).
+
+Bluetooth has to be switched on once with `sudo systemctl enable --now bluetooth.service`. If something else manages your
+network, leave out `networkmanager`. For text recognition in other languages, add their data, such as `tesseract-data-fin`.
+
+What each package is for:
 
 | Build dependency | Used for |
 |---|---|
@@ -176,11 +216,14 @@ Everything here is optional; a feature whose program is missing is hidden or say
 | `tesseract` and its language data | reading text from screenshots |
 | `words` | dictionary for the launcher's word tools |
 | `polkit` | password prompts |
+| `greetd` | the login screen |
 
 ### Fonts
 
-The shell uses **Google Sans** (Google Sans Flex works) for text and **JetBrainsMono Nerd Font** for icons.
-It runs without them, but looks wrong, and the log says which is missing.
+The shell uses **Google Sans** for text and **JetBrainsMono Nerd Font** for icons.
+It runs without them, but looks wrong, and the log says which is missing. The icon font is in both commands above;
+[Google Sans](https://fonts.google.com/specimen/Google+Sans) is on Google Fonts. Unpack it into
+`~/.local/share/fonts` and run `fc-cache`. Google Sans Flex has another name, so it is not found in its place.
 The emoji picker draws emoji with a colour emoji font, such as **Noto Color Emoji** (`noto-fonts-emoji`).
 
 ## Building
@@ -387,6 +430,39 @@ auth    include system-auth
 account include system-auth
 ```
 
+### The login screen
+
+It needs `greetd`, and runs on the Hyprland or niri you have. Install NewShell first (`sudo ninja -C build install`), then
+from your session:
+
+```sh
+NewShell greeter preview    # a look at it; nothing is changed
+NewShell greeter setup      # asks before it writes anything, and for sudo
+```
+
+`setup` takes the keyboard layout and the monitors from the running session and has the compositor check the config it
+makes. It keeps the `config.toml` greetd had as `config.toml.before-newshell`. Run it again when the monitors or the layout
+have changed; the wallpaper and colours follow by themselves.
+
+It does not switch the login screen on. It prints the commands for that, which depend on the display manager in use now:
+
+```sh
+sudo systemctl disable sddm.service && sudo systemctl enable greetd.service
+```
+
+Should the login screen ever not come up, Ctrl+Alt+F3 has a plain login where the same commands, the other way round, bring the
+old one back. `/var/lib/newshell-greeter/state/log` says what went wrong. `NewShell greeter remove` undoes the setup.
+
+| Key | Does |
+|---|---|
+| Enter | logs in |
+| Up, Down | the list of people; *Someone else* takes any user name |
+| Tab | the list of sessions |
+| Esc | closes a list, empties the field or calls off a try |
+
+The list has the Wayland sessions of `/usr/share/wayland-sessions`; X11 sessions are not started. With one login screen
+for several people, it looks like the desktop of the one who ran `setup`.
+
 ## Commands
 
 A running shell is controlled with `NewShell <command>`:
@@ -411,6 +487,7 @@ A running shell is controlled with `NewShell <command>`:
 | `NewShell backup [file]` | saves your setup to a JSON file |
 | `NewShell restore <file>` | puts a saved setup back |
 | `NewShell icon <class> [pid]` | explains how a window's icon is looked up |
+| `NewShell greeter preview`, `setup`, `remove` | the login screen (see above) |
 | `NewShell help` | lists the commands |
 
 The command exits with status 1 when no shell is running.
@@ -458,6 +535,8 @@ live in `src/theme.hpp` and `src/config.hpp`.
 | `~/.local/share/newshell/backups/` | backups (these hold the calendars' addresses too) |
 | `~/.cache/newshell/` | thumbnails, posters, icons of games, subscribed calendars, logs |
 | `~/Pictures/Wallpapers`, `~/Pictures/Screenshots`, `~/Videos/Recordings` | wallpapers, screenshots and recordings |
+| `/etc/greetd/newshell-hyprland.lua` or `newshell-niri.kdl` | the compositor's config for the login screen |
+| `/var/lib/newshell-greeter/` | the login screen's wallpaper and colours, and who logged in last |
 
 ### Environment variables
 
@@ -493,7 +572,7 @@ Coming from **shell-new**, the old name: its folders are moved to the `newshell`
 - **A protocol error crash:** run with `NEWSHELL_TRACE=1` and attach the end of
   `~/.cache/newshell/wayland-trace.log` to the report.
 - **A game's icon is blurry on the desktop or in the dock:** `NewShell icon steam_app_<id>` lists the pictures that were found
-  for it and their sizes.
+  for it and their sizes, and what Steam's server answered.
 - **Sharing the screen still opens the old dialog:** check the path in `xdph.conf` and restart the portal.
 - **A window shows a letter instead of an icon:** run `NewShell icon <class> <pid>` to see why; usually a
   `.desktop` file with `StartupWMClass=<class>` fixes it.
@@ -508,6 +587,7 @@ Coming from **shell-new**, the old name: its folders are moved to the `newshell`
 | `src/links.*`, `src/drives.*`, `src/ddc.*`, `src/picker.*` | cables and VPNs, USB drives, monitor brightness, the colour picker |
 | `src/polkit.*`, `src/prompt.*`, `src/idle.*` | password prompts, and what happens when nobody is there |
 | `src/bar.*`, `src/panel.*`, `src/launcher.*`, `src/lock.*`, `src/overview.*`, `src/switcher.*` | the shell's surfaces |
+| `src/greeter*.*` | the login screen, and its setup |
 | `src/share.*` | what an app may see of the screen, asked by the desktop portal |
 | `src/agenda.*`, `src/ical.*`, `src/when.*` | calendars: fetching and reminders, iCalendar files, and events written as text |
 | `src/layer.*`, `src/dock.*`, `src/desk*.*`, `src/menu.*` | the dock, the desktop and their menus |
@@ -521,6 +601,7 @@ Coming from **shell-new**, the old name: its folders are moved to the `newshell`
 | `src/capture*.*`, `src/recorder.*`, `src/dmabuf.*` | screenshots, recording and window previews |
 | `src/weather.*`, `src/sun.*`, `src/sysmon.*`, `src/power.*` | weather, sun times, system monitor, batteries |
 | `src/emoji.*`, `src/emoji_data.inc`, `tools/gen-emoji.py` | the emoji picker and the script that makes its table |
+| `.github/` | the build checks on Arch Linux, Fedora and Ubuntu |
 | `protocols/` | Wayland protocol definitions not shipped in `wayland-protocols` |
 
 ## Contributing

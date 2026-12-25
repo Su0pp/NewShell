@@ -5,6 +5,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -129,6 +130,7 @@ private:
     std::map<std::string, std::shared_ptr<const Image>> screens_;
     std::map<std::string, std::shared_ptr<const Image>> icons_;  // by window id
     std::map<std::string, Shot> shots_;                          // by address
+    std::set<std::string> seen_;                                 // the windows in view
     std::vector<WindowManager::Client> clients_;
     std::vector<WindowManager::Screen> geometry_;
     std::vector<Tab> tabs_;

@@ -4,6 +4,8 @@
 // the signal the shell already listens for, so key bindings need no signal numbers.
 namespace control {
 
+// Sends the running shells a signal, counted from SIGRTMIN. False when none runs.
+bool tellShells(int offset);
 // Whether the arguments are a command (and not options for starting the shell).
 bool isCommand(int argc, char** argv);
 

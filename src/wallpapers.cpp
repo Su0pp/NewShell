@@ -533,6 +533,7 @@ void Wallpapers::apply(const std::string& path, const std::string& monitor, bool
 }
 
 void Wallpapers::remember(const std::string& path, const std::string& monitor) {
+    ++revision_;
     // Choosing for every monitor replaces everything; for one monitor, only its entry.
     if (monitor.empty()) saved_.clear();
     saved_[monitor] = path;

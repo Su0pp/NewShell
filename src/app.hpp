@@ -7,6 +7,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "art.hpp"
@@ -24,6 +25,7 @@
 #include "menu.hpp"
 #include "settings_window.hpp"
 #include "share.hpp"
+#include "greeter.hpp"
 #include "config.hpp"
 #include "hyprland.hpp"
 #include "icons.hpp"
@@ -91,6 +93,14 @@ struct Output {
 class App {
 public:
     explicit App(bool atBottom);
+    // The login screen instead of the shell (see greeter.hpp); greet() runs it.
+    struct AsGreeter {
+        bool preview = false;
+    };
+    explicit App(AsGreeter how);
+    void greet();
+    // The colours and wallpapers as they are now.
+    greeter::Look lookNow() const;
     ~App();
     App(const App&) = delete;
     App& operator=(const App&) = delete;
@@ -201,6 +211,7 @@ public:
     void lockReached();
     bool isLocked() const { return lock_ != nullptr; }
     ext_session_lock_manager_v1* sessionLockManager() const { return sessionLocks_; }
+    zwlr_output_power_manager_v1* outputPower() const { return outputPower_; }
     Backdrops& backdrops() { return *backdrops_; }
     // Every monitor's handle and name, for the lock screen.
     std::vector<std::pair<wl_output*, std::string>> outputHandles() const;
@@ -524,10 +535,25 @@ private:
     void endShare();
     void tickShare();
     int shareWait() const;
+    // Icons of Steam's games that could not be fetched.
+    struct IconRetry {
+        int tries = 0;
+        std::chrono::steady_clock::time_point at{};  // of the next one; none while one is on its way
+        bool told = false;
+    };
+    std::map<std::string, IconRetry> iconRetries_;
+    int iconWait() const;
+    void tickIcons();
     std::unique_ptr<Idle> idle_;
     ext_idle_notifier_v1* idleNotifier_ = nullptr;
     zwlr_output_power_manager_v1* outputPower_ = nullptr;
     std::unique_ptr<Logind> logind_;  // nullptr without a system bus
+    std::unique_ptr<Greeter> greeter_;  // instead of all of the shell
+    void connectDisplay();
+    unsigned lookFor_ = 0;  // how the login screen was told to look
+    std::string lookTheme_;
+    std::thread look_;
+    void shareLook();
     std::unique_ptr<Lock> lock_;      // while the screen is locked (or locking)
     int signalFd_ = -1;  // SIGUSR1 opens the switcher, SIGUSR2 locks: for key bindings
     sys::NightMode night_;

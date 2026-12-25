@@ -1,4 +1,6 @@
 #include "app.hpp"
+
+#include "animated.hpp"
 #include "steamicons.hpp"
 
 #include <cctype>
@@ -13,6 +15,7 @@
 #include <malloc.h>
 #include <poll.h>
 #include <sys/stat.h>
+#include <sys/socket.h>
 #include <signal.h>
 #include <sys/signalfd.h>
 #include <unistd.h>
@@ -86,6 +89,7 @@ int endPipe[2] = {-1, -1};  // the signals that end the shell, one byte each
 }  // namespace
 
 void App::reloadState() {
+    lookTheme_.clear();  // the login screen may have just been set up
     Settings::get().reload();
     if (notifications_) {
         notifications_->reloadMuted();
@@ -96,6 +100,118 @@ void App::reloadState() {
     if (dockModel_) dockModel_->reload();
     if (agenda_) agenda_->reload();
     redrawAll();
+}
+
+// The compositor's globals, and what nothing works without.
+void App::connectDisplay() {
+    static const wl_registry_listener registryListener = {
+        .global = onGlobal,
+        .global_remove = onGlobalRemove,
+    };
+    registry_ = wl_display_get_registry(display_);
+    wl_registry_add_listener(registry_, &registryListener, this);
+
+    // First roundtrip lists the globals, second delivers monitor names.
+    if (wl_display_roundtrip(display_) < 0 || wl_display_roundtrip(display_) < 0)
+        throw std::runtime_error("lost the Wayland connection during startup");
+
+    if (input_) input_->attachClipboard(dataManager_);
+    if (!compositor_) throw std::runtime_error("compositor is too old or missing wl_compositor");
+    if (!layerShell_) throw std::runtime_error("compositor does not support wlr-layer-shell");
+}
+
+App::App(AsGreeter how) : atBottom_(false) {
+    display_ = wl_display_connect(nullptr);
+    if (!display_) throw std::runtime_error("cannot connect to a Wayland compositor");
+    if (pipe2(endPipe, O_CLOEXEC | O_NONBLOCK) != 0) endPipe[0] = -1;
+    try {
+        connectDisplay();
+        egl_ = std::make_unique<Egl>(display_);
+        backdrops_ = std::make_unique<Backdrops>();
+        if (how.preview) {
+            // Set up or not, it looks as it would now.
+            wm_ = WindowManager::connect();
+            wallpapers_ = std::make_unique<Wallpapers>();
+            wallpapers_->setMonitors(outputNames());
+            wallpapers_->startFollowing();
+            if (wallpapers_->takeSeed(themeSeed_)) haveThemeSeed_ = themeDirty_ = true;
+            syncTheme(true);
+        }
+        greeter_ = std::make_unique<Greeter>(*this, how.preview);
+        ready_ = true;
+    } catch (...) {
+        cleanup();
+        throw;
+    }
+}
+
+// The login screen's own loop: the compositor, the clock, greetd and the wallpaper, nothing else.
+void App::greet() {
+    while (!greeter_->done()) {
+        while (wl_display_prepare_read(display_) != 0)
+            if (wl_display_dispatch_pending(display_) < 0) throw std::runtime_error("the compositor has gone away");
+        wl_display_flush(display_);
+        pollfd fds[] = {{wl_display_get_fd(display_), POLLIN, 0}, {clock_.fd(), POLLIN, 0}, {backdrops_->fd(), POLLIN, 0}, {greeter_->fd(), POLLIN, 0}};
+        int timeout = greeter_->timeout();
+        if (const int repeat = input_ ? input_->repeatTimeout() : -1; repeat >= 0) timeout = timeout < 0 ? repeat : std::min(timeout, repeat);
+        if (poll(fds, std::size(fds), timeout) < 0 && errno != EINTR) {
+            wl_display_cancel_read(display_);
+            throw std::runtime_error("poll failed");
+        }
+        if (fds[0].revents) {
+            if (wl_display_read_events(display_) < 0) throw std::runtime_error("the compositor has gone away");
+        } else {
+            wl_display_cancel_read(display_);
+        }
+        if (wl_display_dispatch_pending(display_) < 0) throw std::runtime_error("the compositor has gone away");
+        if (fds[1].revents & POLLIN) {
+            clock_.acknowledge();
+            greeter_->redraw();
+        }
+        if (fds[2].revents & POLLIN && backdrops_->collect()) greeter_->redraw();
+        if (fds[3].revents) greeter_->process();
+        greeter_->tick();
+        if (input_) input_->repeatTick();
+    }
+    // greetd starts the session once its greeter is gone, and that is the compositor.
+    if (!greeter_->started()) return;
+    ucred who{};
+    socklen_t size = sizeof who;
+    if (getsockopt(wl_display_get_fd(display_), SOL_SOCKET, SO_PEERCRED, &who, &size) == 0 && who.pid > 1) kill(who.pid, SIGTERM);
+}
+
+greeter::Look App::lookNow() const {
+    greeter::Look look;
+    const theme::Scheme scheme = theme::current();
+    look.colours.resize(sizeof scheme / sizeof(float));
+    std::memcpy(look.colours.data(), &scheme, sizeof scheme);
+    if (!wallpapers_) return look;
+    std::vector<std::string> monitors = outputNames();
+    monitors.emplace_back();
+    for (const std::string& name : monitors) {
+        const std::string path = wallpapers_->current(name);
+        if (path.empty()) continue;
+        // Of a video or a GIF the still picture.
+        std::error_code error;
+        const std::string poster = Animated::kindByName(path) == Animated::Kind::None ? "" : Animated::posterFile(path);
+        look.wallpapers[name] = !poster.empty() && std::filesystem::is_regular_file(poster, error) ? poster : path;
+    }
+    return look;
+}
+
+// Hands the colours and the wallpapers to the login screen, when there is one.
+void App::shareLook() {
+    if (fading_ || !wallpapers_) return;
+    const theme::Scheme scheme = theme::current();
+    const std::string colours(reinterpret_cast<const char*>(&scheme), sizeof scheme);
+    if (lookFor_ == wallpapers_->revision() && lookTheme_ == colours) return;
+    lookFor_ = wallpapers_->revision();
+    lookTheme_ = colours;
+    if (!greeter::wantsLook()) return;
+    greeter::Look look = lookNow();
+    // Copying a big picture takes a moment.
+    if (look_.joinable()) look_.join();
+    look_ = std::thread([look = std::move(look)] { greeter::writeLook(look); });
 }
 
 App::App(bool atBottom) : atBottom_(atBottom) {
@@ -145,21 +261,7 @@ App::App(bool atBottom) : atBottom_(atBottom) {
     if (!display_) throw std::runtime_error("cannot connect to a Wayland compositor");
 
     try {
-        static const wl_registry_listener registryListener = {
-            .global = onGlobal,
-            .global_remove = onGlobalRemove,
-        };
-        registry_ = wl_display_get_registry(display_);
-        wl_registry_add_listener(registry_, &registryListener, this);
-
-        // First roundtrip lists the globals, second delivers monitor names.
-        if (wl_display_roundtrip(display_) < 0 || wl_display_roundtrip(display_) < 0)
-            throw std::runtime_error("lost the Wayland connection during startup");
-
-        if (input_) input_->attachClipboard(dataManager_);
-        if (!compositor_) throw std::runtime_error("compositor is too old or missing wl_compositor");
-        if (!layerShell_) throw std::runtime_error("compositor does not support wlr-layer-shell");
-
+        connectDisplay();
         egl_ = std::make_unique<Egl>(display_);
         if (dmabufManager_ && dmabufVersion_ >= 4) {
             dmabuf_ = std::make_unique<DmaBufSupport>(dmabufManager_, egl_->display());
@@ -222,6 +324,8 @@ App::App(bool atBottom) : atBottom_(atBottom) {
 App::~App() { cleanup(); }
 
 void App::cleanup() {
+    if (look_.joinable()) look_.join();
+    greeter_.reset();
     idle_.reset();  // the screens come on, if they were off
     prompt_.reset();
     polkit_.reset();
@@ -300,6 +404,7 @@ Bar* App::barFor(const wl_surface* surface) const {
 }
 
 PointerTarget* App::targetFor(const wl_surface* surface) const {
+    if (greeter_) return greeter_->targetFor(surface);
     if (lock_) {
         if (PointerTarget* target = lock_->targetFor(surface)) return target;
     }
@@ -490,7 +595,7 @@ void App::waitForEvents() {
         if (wait >= 0) glideWait = glideWait < 0 ? wait : std::min(glideWait, wait);
     }
     for (const int wait :
-         {cava_.timeout(), audio_->timeout(), trayWait, bluetoothWait, notificationWait, songWait, wifiWait, repeatWait, lyricsWait, glideWait, clipboardWait, blinkWait, osdWait, ledWait, sunWait, powerWait, systemWait, themeWait, trimWait, overviewWait, weatherWait, polkitWait, idleWait, linksWait, drivesWait, brightnessWait(), shareWait(), agenda_ ? agenda_->timeout() : -1, gameHold_.timeout(), desktopWait(), displays_ ? displays_->timeout() : -1, configAt_ ? 50 : -1, settingsWindow_ ? settingsWindow_->blinkWait() : -1}) {
+         {cava_.timeout(), audio_->timeout(), trayWait, bluetoothWait, notificationWait, songWait, wifiWait, repeatWait, lyricsWait, glideWait, clipboardWait, blinkWait, osdWait, ledWait, sunWait, powerWait, systemWait, themeWait, trimWait, overviewWait, weatherWait, polkitWait, idleWait, linksWait, drivesWait, brightnessWait(), shareWait(), iconWait(), agenda_ ? agenda_->timeout() : -1, gameHold_.timeout(), desktopWait(), displays_ ? displays_->timeout() : -1, configAt_ ? 50 : -1, settingsWindow_ ? settingsWindow_->blinkWait() : -1}) {
         if (wait >= 0) timeout = timeout < 0 ? wait : std::min(timeout, wait);
     }
     if (progressMoving()) {
@@ -582,6 +687,7 @@ void App::waitForEvents() {
         themeDirty_ = true;
     }
     syncTheme();
+    shareLook();
     if (fds[15].revents & POLLIN) {
         signalfd_siginfo info;
         bool wantSwitcher = false, wantLock = false, wantLauncher = false, wantClipboard = false;
@@ -663,6 +769,7 @@ void App::waitForEvents() {
     if (shareServer_ && ((fds[34].revents | fds[35].revents) & (POLLIN | POLLHUP | POLLERR)))
         if (std::optional<share::Request> request = shareServer_->process()) beginShare(std::move(*request));
     tickShare();
+    tickIcons();
     if (nextTick_ && std::chrono::steady_clock::now() >= *nextTick_) tickProgress();
     // A panel that has finished sliding out goes now, outside its own drawing.
     if (panel_ && panel_->finished()) {
@@ -1846,7 +1953,21 @@ std::shared_ptr<const Image> App::steamIcon(const std::string& game, bool& settl
             const std::shared_ptr<const Image> other = bigAppIcon("steam_app_" + game);
             return other && other->size > icon->size ? other : icon;
         }
-        settled = !art_->loading(url);
+        // Not to be had at the moment (the network may come up after the shell): asked again later, a few times.
+        settled = false;
+        if (!art_->loading(url)) {
+            const auto now = std::chrono::steady_clock::now();
+            IconRetry& retry = iconRetries_[url];
+            if (retry.at == std::chrono::steady_clock::time_point{}) {
+                retry.at = now + std::chrono::seconds(std::min(20 << retry.tries, 1200));
+            } else if (now >= retry.at) {
+                retry.at = {};
+                ++retry.tries;
+                art_->retry(url);
+                art_->get(url);
+            }
+            if (retry.tries >= 8) settled = true;
+        }
     }
     return bigAppIcon("steam_app_" + game);
 }
@@ -1993,6 +2114,10 @@ std::vector<std::pair<wl_output*, std::string>> App::outputHandles() const {
 }
 
 void App::dismissPopups() {
+    if (greeter_) {
+        greeter_->escape();
+        return;
+    }
     if (lock_) {
         lock_->clear();
         return;
@@ -2115,6 +2240,10 @@ void App::tickSettings() {
 }
 
 void App::typed(const KeyPress& press) {
+    if (greeter_) {
+        greeter_->typed(press);
+        return;
+    }
     if (lock_) {
         lock_->typed(press);
         return;
@@ -2204,6 +2333,30 @@ void App::endShare() {
     shareRequest_.reset();
     shareWaiting_ = false;
     shareAnswer_.clear();
+}
+
+int App::iconWait() const {
+    int wait = -1;
+    for (const auto& [url, retry] : iconRetries_) {
+        if (retry.tries >= 8 || retry.at == std::chrono::steady_clock::time_point{}) continue;
+        const auto left = std::chrono::ceil<std::chrono::milliseconds>(retry.at - std::chrono::steady_clock::now()).count();
+        // One that nobody shows any more is not waited for over and over.
+        const int ms = static_cast<int>(std::max<std::int64_t>(left, 0));
+        if (left > -1000) wait = wait < 0 ? ms : std::min(wait, ms);
+    }
+    return wait;
+}
+
+void App::tickIcons() {
+    const auto now = std::chrono::steady_clock::now();
+    bool due = false;
+    for (auto& [url, retry] : iconRetries_)
+        if (retry.tries < 8 && retry.at != std::chrono::steady_clock::time_point{} && now >= retry.at && !retry.told) due = retry.told = true;
+        else if (now < retry.at) retry.told = false;
+    if (!due) return;
+    deskChanged();
+    if (dockModel_) dockModel_->changed();
+    redrawAll();
 }
 
 int App::shareWait() const {
@@ -2741,11 +2894,12 @@ void App::onGlobal(void* data, wl_registry* registry, std::uint32_t name, const 
         output->handle = static_cast<wl_output*>(bind(&wl_output_interface, 4));
         wl_output_add_listener(output->handle, &outputListener, output.get());
         // A monitor plugged in later gets its bar immediately.
-        if (app.ready_) {
+        if (app.ready_ && !app.greeter_) {
             output->catcher = std::make_unique<Catcher>(app, *output);
             output->bar = std::make_unique<Bar>(app, *output);
         }
         if (app.lock_) app.lock_->addOutput(output->handle, output->name);
+        if (app.greeter_ && app.ready_) app.greeter_->addOutput(output->handle, output->name);
         app.outputs_.push_back(std::move(output));
     }
 }
@@ -2756,6 +2910,10 @@ void App::onGlobalRemove(void* data, wl_registry*, std::uint32_t name) {
     std::erase_if(app.outputs_, [&app, name](const auto& output) {
         if (output->globalName != name) return false;
         std::printf("%s: disconnected\n", output->name.c_str());
+        if (app.greeter_) {
+            app.greeter_->removeOutput(output->handle);
+            return true;
+        }
         if (app.lock_) app.lock_->removeOutput(output->handle);
         if (app.idle_) app.idle_->outputRemoved(output->handle);
         if (app.prompt_ && app.prompt_->outputName() == output->name) app.prompt_.reset();

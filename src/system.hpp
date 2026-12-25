@@ -73,6 +73,7 @@ private:
 void logout();
 void reboot();
 void powerOff();
+void suspend();
 void lock();
 
 }  // namespace sys

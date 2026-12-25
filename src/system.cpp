@@ -270,6 +270,7 @@ void logout() {
            "hyprctl dispatch 'hl.dsp.exit()' >/dev/null 2>&1; hyprctl dispatch exit >/dev/null 2>&1; fi; sleep 3; loginctl terminate-session \"$XDG_SESSION_ID\""});
 }
 void reboot() { spawn({"systemctl", "reboot"}); }
+void suspend() { spawn({"systemctl", "suspend"}); }
 void powerOff() { spawn({"systemctl", "poweroff"}); }
 void lock() { spawn({"loginctl", "lock-session"}); }
 

@@ -608,6 +608,22 @@ struct LockState {
 };
 
 // Lays out the lock screen for a monitor of the given size.
+// The login screen: the lock screen's clock and card, with who logs in and what is started.
+constexpr int greeterRows = 6;  // of a list that show at once
+struct GreeterState {
+    std::function<float(const std::string&, const TextStyle&)> measure;
+    std::array<float, 3> armed{};  // suspend, restart, power off
+    float present = 0, shake = 0, fade = 0;
+    std::shared_ptr<const Image> backdrop;
+    std::string hours, minutes, date, user, placeholder, text, note, session;
+    int typed = 0;
+    bool visible = false, asksName = false, bad = false, capsLock = false, preview = false;
+    // The open list.
+    bool accountsOpen = false, sessionsOpen = false;
+    std::vector<std::string> items;
+    int cursor = 0, first = 0, chosen = 0;
+};
+Scene layoutGreeter(float width, float height, const GreeterState& state, const Interaction& ui);
 Scene layoutLock(float width, float height, const LockState& state, const Interaction& ui);
 
 // The password prompt: a card in the middle of a dimmed screen.

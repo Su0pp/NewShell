@@ -1,0 +1,82 @@
+name: Build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push stops the checks of the one before it.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# This repository uses SHA-256 commit IDs. actions/checkout handles them from v6.0.3 on, so do not go below v7 here.
+jobs:
+  arch:
+    name: Arch Linux
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    timeout-minutes: 40
+    steps:
+      - name: Install git
+        run: pacman -Syu --noconfirm git
+      - uses: actions/checkout@v7
+      # Runs the README's own command, so that a missing or renamed package shows up here.
+      - name: Install the README's basics
+        run: |
+          command=$(bash .github/scripts/readme-basics.sh)
+          echo "$command"
+          eval "$command"
+      - name: Build
+        run: |
+          meson setup build --buildtype=release
+          meson compile -C build
+      - name: Check
+        run: bash .github/scripts/check.sh
+
+  fedora:
+    name: Fedora
+    runs-on: ubuntu-latest
+    container: fedora:latest
+    timeout-minutes: 40
+    steps:
+      - name: Install dependencies
+        run: |
+          dnf install -y git gcc-c++ meson ninja-build pam-devel \
+            'pkgconfig(wayland-client)' 'pkgconfig(wayland-egl)' 'pkgconfig(wayland-scanner)' 'pkgconfig(wayland-protocols)' \
+            'pkgconfig(egl)' 'pkgconfig(glesv2)' 'pkgconfig(gbm)' 'pkgconfig(libdrm)' 'pkgconfig(pangocairo)' \
+            'pkgconfig(nlohmann_json)' 'pkgconfig(libsystemd)' 'pkgconfig(libcurl)' 'pkgconfig(gdk-pixbuf-2.0)' \
+            'pkgconfig(gio-unix-2.0)' 'pkgconfig(libpulse)' 'pkgconfig(xkbcommon)'
+      - uses: actions/checkout@v7
+      - name: Build
+        run: |
+          meson setup build --buildtype=release
+          meson compile -C build
+      - name: Check
+        run: bash .github/scripts/check.sh
+
+  ubuntu:
+    name: Ubuntu 24.04
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends g++ meson ninja-build pkg-config \
+            libwayland-dev libwayland-bin wayland-protocols libegl-dev libgles-dev libgbm-dev libdrm-dev \
+            libpango1.0-dev nlohmann-json3-dev libsystemd-dev libcurl4-openssl-dev libgdk-pixbuf-2.0-dev \
+            libglib2.0-dev libpulse-dev libxkbcommon-dev libpam0g-dev \
+            sway libgl1-mesa-dri libegl-mesa0 fonts-dejavu-core
+      - name: Build
+        run: |
+          meson setup build --buildtype=release
+          meson compile -C build
+      - name: Check
+        run: bash .github/scripts/check.sh
+      - name: Start the shell without a screen
+        run: bash .github/scripts/start-test.sh

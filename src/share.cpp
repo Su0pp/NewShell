@@ -425,18 +425,29 @@ void SharePicker::decline() {
 
 // ---- The windows' pictures --------------------------------------------------------------------------
 
-// Every window once, then again each second, so that it shows which video it is.
+// The windows in view, as often as the compositor answers when their pictures stay on the GPU.
 void SharePicker::askForPictures() {
     WindowCapture* captures = app_.windowCapture();
     if (!open_ || hidden_ || !captures || (tab_ != Tab::Windows && tab_ != Tab::Workspaces)) return;
     const auto now = Clock::now();
-    const int edge = static_cast<int>(340.0f * static_cast<float>(scale120_) / 120.0f);
-    for (auto& [address, shot] : shots_) {
-        if (captures->busy()) return;
-        if (shot.waiting || shot.failures >= 3 || (shot.image && now < shot.asked + 1s)) continue;
-        shot.waiting = true;
-        shot.asked = now;
-        captures->request(address, edge);
+    const auto interval = captures->gpu() ? 16ms : 100ms;
+    const int edge = static_cast<int>(std::max(280.0f, grid_.width / static_cast<float>(columns())) * static_cast<float>(scale120_) / 120.0f);
+    while (!captures->busy()) {
+        // The one that waited longest, so that none stands still.
+        Shot* next = nullptr;
+        const std::string* address = nullptr;
+        for (const std::string& name : seen_) {
+            const auto found = shots_.find(name);
+            if (found == shots_.end()) continue;
+            Shot& shot = found->second;
+            if (shot.waiting || shot.failures >= 3 || now < shot.asked + interval || (next && next->asked <= shot.asked)) continue;
+            next = &shot;
+            address = &name;
+        }
+        if (!next) return;
+        next->waiting = true;
+        next->asked = now;
+        captures->request(*address, edge);
     }
 }
 
@@ -461,11 +472,15 @@ void SharePicker::capturesArrived(const std::vector<WindowCapture::Result>& resu
 int SharePicker::timeout() const {
     if (answer_ || wantsArea_ || finished()) return 0;
     if (!open_ || hidden_ || (tab_ != Tab::Windows && tab_ != Tab::Workspaces)) return -1;
+    const WindowCapture* captures = app_.windowCapture();
+    if (!captures || captures->busy()) return -1;  // the next one to arrive wakes it up
+    const auto interval = captures->gpu() ? 16ms : 100ms;
     int wait = -1;
-    for (const auto& [address, shot] : shots_) {
-        if (shot.waiting || shot.failures >= 3) continue;
-        const auto left = shot.image ? std::chrono::ceil<std::chrono::milliseconds>(shot.asked + 1s - Clock::now()).count() : 5;
-        const int ms = static_cast<int>(std::max<std::int64_t>(5, left));
+    for (const std::string& address : seen_) {
+        const auto found = shots_.find(address);
+        if (found == shots_.end() || found->second.waiting || found->second.failures >= 3) continue;
+        const auto left = std::chrono::ceil<std::chrono::milliseconds>(found->second.asked + interval - Clock::now()).count();
+        const int ms = static_cast<int>(std::max<std::int64_t>(1, left));
         wait = wait < 0 ? ms : std::min(wait, ms);
     }
     return wait;
@@ -602,6 +617,7 @@ Scene SharePicker::layout(Renderer& renderer) {
     // What there is of that kind.
     grid_ = {left, card.y + headHeight + tabsHeight + 12, inner, card.height - headHeight - tabsHeight - 12 - footHeight};
     scene.listClip = grid_;
+    seen_.clear();
     if (tab_ == Tab::Area) {
         const float y = grid_.y + grid_.height / 2 - 92;
         shape(grid_, theme::shapeLg, faded(theme::surfaceContainerLow));
@@ -653,6 +669,7 @@ Scene SharePicker::layout(Renderer& renderer) {
                 icon = icons_[window.id];
                 symbol = "\U000F05AF";
                 const auto found = shots_.find(window.address);
+                seen_.insert(window.address);
                 if (found != shots_.end() && found->second.image) picture(shaped({shot.x + 4, shot.y + 4, shot.width - 8, shot.height - 8}, found->second.aspect), found->second.image, 6);
                 else if (icon) picture(fitted({shot.x + shot.width / 2 - 28, shot.y + shot.height / 2 - 28, 56, 56}, *icon), icon, 0);
             } else if (tab_ == Tab::Screens) {
@@ -695,6 +712,7 @@ Scene SharePicker::layout(Renderer& renderer) {
                                            std::min(y + static_cast<float>(client.height) * scale, desk.y + desk.height) - box.y};
                             if (cut.width < 2 || cut.height < 2) continue;
                             const auto found = shots_.find(client.address);
+                            seen_.insert(client.address);
                             if (found != shots_.end() && found->second.image) picture(cut, found->second.image, 3, 1, true);
                             else fill(cut, 3, faded(theme::outlineVariant));
                         }

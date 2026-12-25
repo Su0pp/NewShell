@@ -42,7 +42,7 @@ int onProgress(void* user, curl_off_t, curl_off_t, curl_off_t, curl_off_t) {
     return static_cast<Download*>(user)->abort->load() ? 1 : 0;
 }
 
-Bytes download(const std::string& url, const std::atomic<bool>& abort) {
+Bytes download(const std::string& url, const std::atomic<bool>& abort, std::string* problem = nullptr) {
     CURL* curl = curl_easy_init();
     if (!curl) return {};
     Download result{{}, &abort};
@@ -62,6 +62,11 @@ Bytes download(const std::string& url, const std::atomic<bool>& abort) {
     curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, onProgress);
     curl_easy_setopt(curl, CURLOPT_XFERINFODATA, &result);
     const CURLcode code = curl_easy_perform(curl);
+    if (problem && code != CURLE_OK) {
+        long status = 0;
+        curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
+        *problem = code == CURLE_HTTP_RETURNED_ERROR ? "the server answered " + std::to_string(status) : curl_easy_strerror(code);
+    }
     curl_easy_cleanup(curl);
     return code == CURLE_OK ? std::move(result.bytes) : Bytes{};
 }
@@ -177,6 +182,20 @@ std::shared_ptr<Image> decode(const Bytes& bytes, int whole = 0) {
 }
 
 }  // namespace
+
+std::shared_ptr<Image> pictureOfIco(const std::vector<unsigned char>& bytes) {
+    // One that cannot be read leaves the next smaller one.
+    for (const std::vector<unsigned char>& one : picturesOfIco(bytes)) {
+        if (auto image = imageOfIco(one)) return image;
+        if (auto image = decode(one, 256)) return image;
+    }
+    return nullptr;
+}
+
+std::vector<unsigned char> fetchPicture(const std::string& url, std::string& problem) {
+    const std::atomic<bool> never = false;
+    return download(url, never, &problem);
+}
 
 std::uint64_t newImageId() {
     static std::atomic<std::uint64_t> next = 1;
@@ -311,17 +330,21 @@ std::shared_ptr<const Image> ArtLoader::load(const std::string& requested) {
     if (url.starts_with("steamicon:")) {
         whole = 256;
         const SteamIconPlaces places = steamIconPlaces(url);
-        for (const std::string& file : places.files)
-            if (bytes.empty()) bytes = readPath(file);
-        for (std::size_t i = 0; i < places.addresses.size() && bytes.empty(); ++i) {
-            bytes = download(places.addresses[i], abort_);
-            if (!bytes.empty()) keepFile(places.keep, bytes);
+        // The largest there is, and only what can be shown: a server's page about an error is not an icon.
+        std::shared_ptr<Image> icon;
+        const auto consider = [&](const Bytes& found) {
+            auto image = pictureOfIco(found);
+            if (!image || (icon && icon->size >= image->size)) return false;
+            icon = std::move(image);
+            return true;
+        };
+        for (const std::string& file : places.files) consider(readPath(file));
+        for (std::size_t i = 0; i < places.addresses.size() && !icon && !abort_; ++i) {
+            const Bytes found = download(places.addresses[i], abort_);
+            if (consider(found)) keepFile(places.keep, found);
         }
-        if (auto icon = imageOfIco(bytes)) {
-            icon->id = newImageId();
-            return icon;
-        }
-        bytes = largestOfIco(std::move(bytes));
+        if (icon) icon->id = newImageId();
+        return icon;
     } else if (url.starts_with("http://") || url.starts_with("https://")) {
         bytes = download(url, abort_);
     } else if (url.starts_with("file://")) {

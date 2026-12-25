@@ -24,12 +24,18 @@ struct SteamIconPlaces {
 };
 SteamIconPlaces steamIconPlaces(const std::string& url);
 
-// An .ico holds several sizes: the largest, as a PNG or as an .ico with only that one. Anything else is unchanged.
-std::vector<unsigned char> largestOfIco(std::vector<unsigned char> bytes);
+// An .ico holds several sizes: each as a PNG or as an .ico with only that one, the largest first. A PNG or a JPEG that
+// is only called .ico is itself; nothing for anything else.
+std::vector<std::vector<unsigned char>> picturesOfIco(const std::vector<unsigned char>& bytes);
 
 // The largest picture of an .ico, read here: not every image library knows the older kind. Nothing when it is a PNG
 // inside, or damaged. Its id is not set.
 std::shared_ptr<Image> imageOfIco(const std::vector<unsigned char>& bytes);
+
+// The largest picture in an .ico that can be read, of either kind, or nothing. Its id is not set.
+std::shared_ptr<Image> pictureOfIco(const std::vector<unsigned char>& bytes);
+// Fetches a file; what went wrong if it is empty.
+std::vector<unsigned char> fetchPicture(const std::string& url, std::string& problem);
 
 // How such a picture is looked for, in words.
 std::string steamIconSteps(const std::string& game);

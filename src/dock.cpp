@@ -21,7 +21,7 @@ namespace {
 
 constexpr float panelHeight = 64, margin = 8, padding = 6, gap = 4, separator = 13;
 constexpr float fullCell = 52, iconShare = 38.0f / 52.0f;
-constexpr float cardWidth = 208, cardHeight = 168, cardPadding = 8, shotWidth = 192, shotHeight = 120;
+constexpr float cardWidth = 280, cardHeight = 213, cardPadding = 8, shotWidth = 264, shotHeight = 165;
 constexpr int surfaceDepth = Dock::depth + 8 + static_cast<int>(cardHeight) + 28;
 
 std::string lowered(std::string text) {
@@ -416,12 +416,16 @@ void Dock::askForPictures() {
     const auto now = Clock::now();
     const auto interval = captures->gpu() ? 33ms : 250ms;
     const int edge = static_cast<int>(shotWidth * static_cast<float>(scale120_) / 120.0f + 0.5f);
-    for (auto& [address, shot] : shots_) {
-        if (captures->busy()) return;
-        if (shot.waiting || shot.failures >= 3 || now < shot.asked + interval) continue;
-        shot.waiting = true;
-        shot.asked = now;
-        captures->request(address, edge);
+    while (!captures->busy()) {
+        // The one that waited longest, so that all of many windows move.
+        auto next = shots_.end();
+        for (auto it = shots_.begin(); it != shots_.end(); ++it)
+            if (!it->second.waiting && it->second.failures < 3 && now >= it->second.asked + interval && (next == shots_.end() || it->second.asked < next->second.asked))
+                next = it;
+        if (next == shots_.end()) return;
+        next->second.waiting = true;
+        next->second.asked = now;
+        captures->request(next->first, edge);
     }
 }
 

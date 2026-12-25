@@ -61,6 +61,8 @@ public:
     // The picture a monitor shows, or an empty string when that is not known. Asks
     // hyprpaper, which is quick; called when the switcher opens.
     std::string current(const std::string& monitor);
+    // Goes up when another one is chosen.
+    unsigned revision() const { return revision_; }
     // Puts back what was chosen last time; called when the shell starts.
     void restore();
     // Reads the choices from the file again and puts them on the screen (after a restore from a backup).
@@ -101,6 +103,7 @@ private:
     void saveSeeds() const;
     std::string preferredPath() const;
     void remember(const std::string& path, const std::string& monitor);
+    unsigned revision_ = 1;
     void publishChosen();
     void readState();
     void askHyprpaper();
