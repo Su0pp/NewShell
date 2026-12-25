@@ -328,6 +328,7 @@ struct Builder {
                 bool enabled);
     void centre(float barWidth, float sideWidth);
     void month(const Rect& shown, float left, float rowY, float opacity, float withPlayer);
+    void agenda(const Rect& shown, float left, float rowY, float opacity, float withPlayer);
     void forecast(const Rect& shown, float left, float rowY, float opacity, float withPlayer);
     void player(const Rect& shown, float left, float transportX, float rowY, const Fades& fades,
                 float lyricsOpen);
@@ -1363,7 +1364,10 @@ void Builder::centre(float barWidth, float sideWidth) {
         // The forecast takes the month's place while it is open.
         const float turned = state.weather.shown ? clamp01(ui.forecast()) : 0.0f;
         const float left = panel.x + panel.width - inset - calendarWidth;
-        if (turned < 0.99f) month(shown, left, rowY, calendarShown * clamp01(1 - turned * 1.6f), withPlayer);
+        // So does a day with its events.
+        const float day = clamp01(ui.agenda());
+        if (std::max(turned, day) < 0.99f) month(shown, left, rowY, calendarShown * clamp01(1 - std::max(turned, day) * 1.6f), withPlayer);
+        if (day > 0.01f) agenda(shown, left, rowY, calendarShown * clamp01(day * 1.6f - 0.6f), withPlayer);
         if (turned > 0.01f) forecast(shown, left, rowY, calendarShown * clamp01(turned * 1.6f - 0.6f), withPlayer);
     }
 
@@ -1638,6 +1642,11 @@ void Builder::month(const Rect& shown, float left, float rowY, float opacity, fl
         for (int day = 0; day < 7; ++day) {
             const calendar::Day& cell = week.days[day];
             const Rect box{left + (day + 1) * column + shift, top + y, column, rowHeight};
+            const Control control{ControlKind::CalendarDay, std::to_string(cell.date.time_since_epoch().count())};
+            // Not while the popup still opens: on a bottom bar the second click of a double one would land on a day.
+            if (alpha * arrived > 0.5f && ui.clockPopup() > 0.97f) scene.hits.push_back({box, control});
+            if (const float tint = clamp01(theme::hoverLayer * 1.5f * ui.hoverAmount(control) + theme::pressLayer * ui.pressAmount(control)); tint > 0.004f && !cell.today)
+                shapeOnScreen({box.x + (column - mark) / 2, box.y + (rowHeight - mark) / 2, mark, mark}, mark / 2, faded(theme::onSurface, tint * alpha * arrived));
             if (cell.today) {
                 shapeOnScreen({box.x + (column - mark) / 2, box.y + (rowHeight - mark) / 2, mark,
                                mark},
@@ -1653,7 +1662,83 @@ void Builder::month(const Rect& shown, float left, float rowY, float opacity, fl
             label(box, std::to_string(cell.number),
                   text(cell.today ? theme::weightBold : theme::weightText, color),
                   alpha * arrived * dim);
+            // A dot for each calendar with something on that day.
+            const auto at = static_cast<std::size_t>(row * 7 + day);
+            if (state.marks && at < state.marks->size()) {
+                const std::vector<int>& marks = (*state.marks)[at];
+                constexpr float dot = 3.5f, apart = 1.5f;
+                float x = box.x + (column - static_cast<float>(marks.size()) * (dot + apart) + apart) / 2;
+                for (const int source : marks) {
+                    shapeOnScreen({x, box.y + rowHeight - 6, dot, dot}, dot / 2, faded(cell.today ? color : calendarColour(source), alpha * arrived * dim));
+                    x += dot + apart;
+                }
+            }
         }
+    }
+}
+
+// A day's events in the calendar popup. It keeps to the month's box, like the forecast.
+void Builder::agenda(const Rect& shown, float left, float rowY, float opacity, float withPlayer) {
+    constexpr float width = calendarWidth, header = 8, bottom = 60 + 6 * 26;
+    constexpr float rowTop = 50, rowHeight = 40, gap = 2;
+    if (opacity <= 0.001f) return;
+    const float top = state.atBottom ? surfaceHeight - bottom - header : shown.y;
+    const auto visible = [&](float from, float tall) {
+        const float room = state.atBottom ? top + from - (rowY + item)
+                                          : shown.height - (rowBottom + item) * withPlayer - (from + tall);
+        return opacity * clamp01((room + (1 - withPlayer) * 1000 + 8) / 16);
+    };
+    const AgendaView& day = state.agenda;
+    if (opacity > 0.5f) scene.hits.push_back({{left, top + header, width, bottom - header}, {ControlKind::Calendar}});
+    const float headerAlpha = visible(header, item);
+    const auto round = [&](ControlKind kind, float x, const char* glyph, theme::Color fill, theme::Color content) {
+        const Control control{kind};
+        const Rect rect{x, top + header, item, item};
+        if (headerAlpha > 0.5f) buttonOnScreen(control, rect, pressedRadius(control, full, theme::shapeSm), faded(fill, headerAlpha), content);
+        else shapeOnScreen(rect, full, faded(fill, headerAlpha));
+        label(rect, glyph, icon(content), headerAlpha);
+    };
+    round(ControlKind::AgendaBack, left, theme::glyphChevronLeft, theme::surfaceContainerHighest, theme::onSurface);
+    round(ControlKind::AgendaAdd, left + width - item, "\U000F0415", theme::secondaryContainer, theme::onSecondaryContainer);
+    label({left + item + 10, top + header, width - 2 * item - 16, item}, day.title, text(theme::weightBold, theme::onSurface, theme::textLg), headerAlpha, true);
+
+    const int all = static_cast<int>(day.rows.size());
+    if (all == 0) {
+        label({left, top + 92, width, 28}, "\U000F00F2", TextStyle{theme::fontIcon, 26, 400, theme::outline, true}, visible(92, 28));
+        label({left, top + 126, width, 20}, "Nothing planned", text(theme::weightText, theme::onSurfaceVariant), visible(126, 20));
+        return;
+    }
+    scene.hiddenEvents = std::max(0, all - agendaRows);
+    const int first = std::clamp(ui.agendaScroll(), 0, scene.hiddenEvents);
+    const float room = width - (scene.hiddenEvents ? 8 : 0);
+    for (int i = 0; i < agendaRows && first + i < all; ++i) {
+        const AgendaView::Row& event = day.rows[static_cast<std::size_t>(first + i)];
+        const float y = rowTop + static_cast<float>(i) * (rowHeight + gap);
+        const float alpha = visible(y, rowHeight);
+        if (alpha <= 0.001f) continue;
+        const Rect row{left, top + y, room, rowHeight};
+        shapeOnScreen(row, theme::shapeSm, faded(theme::surfaceContainerHigh, alpha));
+        shapeOnScreen({row.x + 6, row.y + 7, 4, rowHeight - 14}, 2, faded(calendarColour(event.source), alpha));
+        const bool asked = event.own && ui.agendaAsked() == event.uid;
+        const float button = asked ? 64 : 26;
+        const float words = room - 18 - (event.own ? button + 8 : 8);
+        label({row.x + 18, row.y + 3, words, 18}, event.title, text(theme::weightBold, theme::onSurface), alpha, true);
+        label({row.x + 18, row.y + 20, words, 16}, event.about, text(theme::weightText, theme::onSurfaceVariant, theme::textSm), alpha, true);
+        if (!event.own) continue;
+        const Control control{ControlKind::AgendaRemove, event.uid};
+        const Rect rect{row.x + room - button - 6, row.y + 7, button, 26};
+        const theme::Color fill = asked ? theme::errorContainer : theme::surfaceContainerHigh;
+        const theme::Color content = asked ? theme::onErrorContainer : theme::onSurfaceVariant;
+        if (alpha > 0.5f) buttonOnScreen(control, rect, 13, faded(fill, alpha), content);
+        else shapeOnScreen(rect, 13, faded(fill, alpha));
+        if (asked) label(rect, "Delete?", text(theme::weightBold, content, theme::textSm), alpha);
+        else label(rect, "\U000F01B4", TextStyle{theme::fontIcon, 14, 400, content, true}, alpha);
+    }
+    if (scene.hiddenEvents) {
+        const float tall = agendaRows * (rowHeight + gap) - gap;
+        const float thumb = tall * agendaRows / static_cast<float>(all);
+        const float at = (tall - thumb) * static_cast<float>(first) / static_cast<float>(scene.hiddenEvents);
+        shapeOnScreen({left + width - 4, top + rowTop + at, 4, thumb}, 2, faded(theme::outline, visible(rowTop, tall)));
     }
 }
 
@@ -5250,6 +5335,18 @@ Scene layoutLock(float width, float height, const LockState& state, const Intera
         }
     }
     return std::move(b.scene);
+}
+
+theme::Color calendarColour(int source) {
+    switch (source % 7) {
+        case 0: return theme::primary;
+        case 1: return theme::tnOrange;
+        case 2: return theme::tnGreen;
+        case 3: return theme::secondary;
+        case 4: return theme::tnYellow;
+        case 5: return theme::tertiary;
+        default: return theme::tnRed;
+    }
 }
 
 TextStyle windowTitleStyle() { return text(theme::weightText, theme::onSurface); }

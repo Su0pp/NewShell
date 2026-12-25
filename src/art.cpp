@@ -317,6 +317,10 @@ std::shared_ptr<const Image> ArtLoader::load(const std::string& requested) {
             bytes = download(places.addresses[i], abort_);
             if (!bytes.empty()) keepFile(places.keep, bytes);
         }
+        if (auto icon = imageOfIco(bytes)) {
+            icon->id = newImageId();
+            return icon;
+        }
         bytes = largestOfIco(std::move(bytes));
     } else if (url.starts_with("http://") || url.starts_with("https://")) {
         bytes = download(url, abort_);

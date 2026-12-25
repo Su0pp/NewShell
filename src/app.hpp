@@ -23,6 +23,7 @@
 #include "dock.hpp"
 #include "menu.hpp"
 #include "settings_window.hpp"
+#include "share.hpp"
 #include "config.hpp"
 #include "hyprland.hpp"
 #include "icons.hpp"
@@ -30,6 +31,7 @@
 #include "launcher.hpp"
 #include "bluetooth.hpp"
 #include "keys.hpp"
+#include "agenda.hpp"
 #include "backdrop.hpp"
 #include "capture.hpp"
 #include "lock.hpp"
@@ -252,6 +254,9 @@ public:
     Notifications* notifications() const { return notifications_.get(); }  // nullptr if unavailable
     Weather* weather() const { return weather_.get(); }
     WeatherView weatherView() const;
+    Agenda* agenda() const { return agenda_.get(); }
+    // A day's events, for the calendar popup.
+    AgendaView agendaView(std::int64_t day) const;
     // Something about the notifications changed: toasts come and go, the panel
     // list and the hub button follow.
     void notificationsChanged();
@@ -423,6 +428,8 @@ private:
     std::unique_ptr<Clipboard> clipboard_;
     std::unique_ptr<Words> words_;
     std::unique_ptr<Weather> weather_;
+    std::unique_ptr<Agenda> agenda_;
+    void checkAgenda();
     bool kaikuShown_ = false;  // the player on screen is Kaiku
     std::unique_ptr<Notifications> notifications_;
     std::unique_ptr<SongCard> song_;  // while a new song's card shows or is leaving
@@ -504,6 +511,19 @@ private:
     void tickPicker();
     bool picking() const { return pickWaiting_ || !pickFrames_.empty() || !pickers_.empty(); }
     std::unique_ptr<Prompt> prompt_;
+    // What to share with an app: first the screens are copied, then the dialog opens over them.
+    std::unique_ptr<share::Server> shareServer_;
+    std::optional<share::Request> shareRequest_;
+    std::vector<std::pair<std::string, std::unique_ptr<OutputCapture>>> shareFrames_;
+    std::chrono::steady_clock::time_point shareAt_{};
+    bool shareWaiting_ = false;  // for popups to be gone
+    std::unique_ptr<SharePicker> share_;
+    std::vector<std::unique_ptr<ShareArea>> shareAreas_;
+    std::string shareAnswer_;
+    void beginShare(share::Request request);
+    void endShare();
+    void tickShare();
+    int shareWait() const;
     std::unique_ptr<Idle> idle_;
     ext_idle_notifier_v1* idleNotifier_ = nullptr;
     zwlr_output_power_manager_v1* outputPower_ = nullptr;

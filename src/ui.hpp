@@ -23,6 +23,10 @@ enum class ControlKind {
     WeatherOpen,  // the weather chip in the calendar popup: the forecast instead of the month
     WeatherDay,   // a day in the forecast; the id is its number (0 is today)
     WeatherBack,  // from the hours back to the days, or from the days back to the month
+    CalendarDay,  // a day in the month: its events; the id is the day's number since 1970
+    AgendaBack,   // from them back to the month
+    AgendaAdd,    // opens the launcher to write a new one
+    AgendaRemove,  // takes an event out of the own calendar, at the second click; the id is its uid
     Panel,  // the popup's background: takes clicks but does nothing
     Cover,  // these two open and close the player popup
     Title,
@@ -166,6 +170,12 @@ enum class ControlKind {
     DockClose,  // the cross on a card
     DeskItem,   // something on the desktop; the id is its file name
     MenuItem,   // an entry of a context menu; the id is its number
+    // The question what to share. A tab's and an item's id is its number.
+    ShareTab,
+    ShareItem,
+    ShareRemember,
+    ShareCancel,
+    ShareGo,
 };
 
 // Something the pointer can be over.
@@ -354,6 +364,14 @@ public:
     // shown (-1 for the list of days) and how far that change has got (1 or -1 to 0).
     float forecast() const { return forecast_.value(); }
     int forecastDay() const { return forecastDay_; }
+    // The same for a day's events: how far the popup has turned to them, the day (kept while they fade), how many
+    // are scrolled past, and the one asked about before it is removed.
+    float agenda() const { return agenda_.value(); }
+    bool agendaOpen() const { return agendaOpen_; }
+    std::int64_t agendaDay() const { return agendaDay_; }
+    int agendaScroll() const { return agendaScroll_; }
+    const std::string& agendaAsked() const { return agendaAsked_; }
+    bool scrollAgenda(int steps, int hidden);
     float daySlide() const { return daySlide_.value(); }
     const std::vector<WorkspaceView>& workspaces() const { return workspaces_; }
     // nullptr before the first window; then it stays, fading out, until the next.
@@ -390,6 +408,10 @@ private:
     int monthOffset_ = 0;
     bool forecastOpen_ = false;
     int forecastDay_ = -1;
+    bool agendaOpen_ = false;
+    std::int64_t agendaDay_ = 0;
+    int agendaScroll_ = 0;
+    std::string agendaAsked_;
     Devices devices_ = Devices::None;
     bool devicesOpen_ = false;
     int appScroll_ = 0;
@@ -409,6 +431,7 @@ private:
     bool workspaceOver_ = false;
     Spring monthSlide_{theme::springSpatial};
     Spring forecast_{theme::springEffects};
+    Spring agenda_{theme::springEffects};
     Spring daySlide_{theme::springSpatial};
     Spring visualizer_{theme::springSpatial};
     Spring mediaPresent_{theme::springSpatial};

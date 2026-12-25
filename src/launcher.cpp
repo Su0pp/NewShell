@@ -428,9 +428,11 @@ void Launcher::rank(const std::string& query) {
     static const std::vector<PageInfo> pages = {
         {":backup", "Save your setup to a file, or put a saved one back (settings, favourites, muted apps, wallpapers)", ":backup "},
         {":calc", "The calculator's recent answers (also :history)", ":calc "},
+        {":calendars", "Calendars to show: subscribe to one by its address, or add an .ics file or folder", ":calendars "},
         {":clip", "Clipboard history: text after it filters; Enter copies the entry again", ":clip "},
         {":colors", "Pick a colour from the screen, or copy an earlier one; :colors #7aa2f7 writes it in the other formats", ":colors "},
         {":emoji", "Emoji and symbols: text after it searches by name; Enter copies one (also :symbols for symbols alone)", ":emoji "},
+        {":event dentist tomorrow 14:30", "Adds an event to the calendar (also :add); without words it lists what is coming up", ":event "},
         {":fill pattern", "Words that fit blanks, like :fill ra__g_r (_ or ? is a blank)", ":fill "},
         {":hidden", "Hidden apps: text after it filters; right-click an app to unhide it", ":hidden "},
         {":location Helsinki", "Where you are, for night mode and the weather: a town, or latitude and longitude (north and east are positive)", ":location "},
@@ -603,6 +605,113 @@ void Launcher::rank(const std::string& query) {
             row.view.title = "Clear the history";
             rows_.push_back(std::move(row));
         }
+        return;
+    }
+    // ":event dentist tomorrow 14:30": what was understood, and Enter adds it. Below, what is coming up.
+    if (isPage({":event", ":events", ":add", ":agenda", ":remind"}) && app_.agenda()) {
+        Agenda& agenda = *app_.agenda();
+        const std::string typed = trimmed(query_);
+        const std::size_t space = typed.find(' ');
+        const std::string words = space == std::string::npos ? "" : trimmed(typed.substr(space));
+        const std::time_t clock = std::time(nullptr);
+        const auto civil = [](std::time_t at) {
+            std::tm local{};
+            localtime_r(&at, &local);
+            return ical::civil(local.tm_year + 1900, local.tm_mon + 1, local.tm_mday, local.tm_hour * 3600 + local.tm_min * 60 + local.tm_sec);
+        };
+        const ical::Civil now = civil(clock);
+        const PlannedEvent plan = planEvent(words, now);
+        Row row;
+        row.view.kind = LauncherRow::Kind::Page;
+        row.view.glyph = "\U000F00ED";
+        row.view.section = "New event";
+        if (plan.title.empty()) {
+            row.view.title = words.empty() ? "What, and when?" : spokenTime(plan.start, plan.end, plan.allDay, now) + ": what is it?";
+            row.view.subtitle = "dentist tomorrow 14:30  \u00b7  lunch fri 12-13 @ Kampin keskus  \u00b7  gym every monday 18:00  \u00b7  trip 3.7. - 10.7.";
+        } else {
+            row.what = Row::Do::EventAdd;
+            row.text = words;
+            row.view.title = plan.title;
+            row.view.subtitle = spokenTime(plan.start, plan.end, plan.allDay, now) + (plan.repeat.empty() ? "" : "  \u00b7  " + plan.repeat) +
+                                (plan.place.empty() ? "" : "  \u00b7  " + plan.place) + "  \u00b7  Enter adds it";
+        }
+        rows_.push_back(std::move(row));
+        bool first = true;
+        int listed = 0;
+        std::set<std::string> series;
+        for (const Agenda::Entry& entry : agenda.between(clock, clock + 90 * 86400)) {
+            // Something that repeats is listed once.
+            if (entry.repeats && !series.insert(entry.uid + entry.title).second) continue;
+            if (++listed > 40) break;
+            Row next;
+            next.view.kind = LauncherRow::Kind::Page;
+            next.view.section = first ? "Coming up" : "";
+            next.view.swatch = calendarColour(entry.source);
+            next.view.title = entry.title;
+            const bool own = entry.own && !entry.uid.empty();
+            if (own) {
+                next.what = Row::Do::EventRemove;
+                next.text = entry.uid;
+            }
+            next.view.subtitle = own && confirm_ == "event:" + entry.uid
+                                     ? (entry.repeats ? "Press Enter again to delete all of them" : "Press Enter again to delete it")
+                                     : spokenTime(civil(entry.start), civil(entry.end), entry.allDay, now) + (entry.repeats ? "  \u00b7  repeats" : "") +
+                                           (entry.place.empty() ? "" : "  \u00b7  " + entry.place) + "  \u00b7  " + entry.calendar;
+            rows_.push_back(std::move(next));
+            first = false;
+        }
+        footer_ = !calendarMessage_.empty() ? calendarMessage_ : "Enter twice deletes one of your own events";
+        return;
+    }
+    // ":calendars": those that are shown; an address or a path after it adds one.
+    if (isPage({":calendars", ":calendar", ":cal", ":ical"}) && app_.agenda()) {
+        const std::string typed = trimmed(query_);
+        const std::size_t space = typed.find(' ');
+        const std::string address = space == std::string::npos ? "" : trimmed(typed.substr(space));
+        Row row;
+        row.view.kind = LauncherRow::Kind::Page;
+        row.view.glyph = "\U000F0E17";
+        row.view.section = "Add a calendar";
+        if (address.empty()) {
+            row.view.title = "Paste an address, or type a path";
+            row.view.subtitle = "The iCal or webcal address from the calendar's settings, or an .ics file or a folder of them";
+        } else {
+            row.what = Row::Do::CalendarAdd;
+            row.text = address;
+            row.view.title = "Add this calendar";
+            row.view.subtitle = address;
+        }
+        rows_.push_back(std::move(row));
+        bool first = true;
+        int number = 0;
+        for (const Agenda::Source& source : app_.agenda()->sources()) {
+            Row next;
+            next.view.kind = LauncherRow::Kind::Page;
+            next.view.section = first ? "Shown" : "";
+            next.view.swatch = calendarColour(number++);
+            next.view.title = source.name;
+            const std::string amount = std::to_string(source.events) + (source.events == 1 ? " event" : " events");
+            if (source.address.empty()) {
+                next.view.subtitle = amount + "  \u00b7  what you add with :event";
+            } else {
+                next.what = Row::Do::CalendarRemove;
+                next.text = source.address;
+                // An address may hold a key to the calendar: only where it is from is shown.
+                std::string from = source.address;
+                if (const std::size_t scheme = from.find("//"); scheme != std::string::npos) {
+                    from.erase(0, scheme + 2);
+                    from.resize(std::min(from.find('/'), from.size()));
+                    if (const std::size_t at = from.rfind('@'); at != std::string::npos) from.erase(0, at + 1);
+                }
+                next.view.subtitle = confirm_ == "calendar:" + source.address ? "Press Enter again to stop showing it"
+                                     : !source.problem.empty() ? source.problem + "  \u00b7  " + from
+                                     : !source.loaded ? "Fetching\u2026  \u00b7  " + from
+                                                      : amount + "  \u00b7  " + from;
+            }
+            rows_.push_back(std::move(next));
+            first = false;
+        }
+        footer_ = !calendarMessage_.empty() ? calendarMessage_ : "Enter twice takes a calendar away. Subscriptions are fetched every hour";
         return;
     }
     // ":location 60.17 24.94": the place sunrise and sunset are worked out for.
@@ -1269,6 +1378,46 @@ void Launcher::launch(int index) {
             setQuery(":settings sunset");  // the switch and the numbers just set
             return;
         }
+        case Row::Do::EventAdd: {
+            const std::time_t clock = std::time(nullptr);
+            std::tm local{};
+            localtime_r(&clock, &local);
+            const ical::Civil now = ical::civil(local.tm_year + 1900, local.tm_mon + 1, local.tm_mday, local.tm_hour * 3600 + local.tm_min * 60 + local.tm_sec);
+            const PlannedEvent plan = planEvent(row.text, now);
+            const bool added = app_.agenda()->add(plan);
+            setQuery(":event ");
+            calendarMessage_ = added ? "Added: " + plan.title + ", " + spokenTime(plan.start, plan.end, plan.allDay, now)
+                                     : "The calendar file could not be written (~/.local/share/newshell/calendar.ics)";
+            rebuild();
+            requestRedraw();
+            return;
+        }
+        case Row::Do::CalendarAdd: {
+            const std::string problem = app_.agenda()->subscribe(row.text);
+            if (problem.empty()) setQuery(":calendars ");
+            calendarMessage_ = problem;
+            rebuild();
+            requestRedraw();
+            return;
+        }
+        case Row::Do::EventRemove:
+        case Row::Do::CalendarRemove: {
+            const bool event = row.what == Row::Do::EventRemove;
+            const std::string key = (event ? "event:" : "calendar:") + row.text;
+            if (confirm_ != key) {
+                confirm_ = key;
+                confirmAt_ = std::chrono::steady_clock::now();
+            } else {
+                confirm_.clear();
+                if (event) app_.agenda()->remove(row.text);
+                else app_.agenda()->unsubscribe(row.text);
+            }
+            calendarMessage_.clear();
+            rebuild();
+            selected_ = std::clamp(index, 0, std::max(0, static_cast<int>(rows_.size()) - 1));
+            requestRedraw();
+            return;
+        }
         case Row::Do::ClearAnswers:
             prefs_.clearAnswers();
             rebuild();
@@ -1570,6 +1719,15 @@ void Launcher::wordsChanged() {
     rebuild();
     selected_ = std::clamp(selected_, 0, std::max(0, static_cast<int>(rows_.size()) - 1));
     scroll_.setTarget(std::clamp(scroll_.target(), 0.0f, maxScroll()));
+}
+
+void Launcher::calendarsChanged() {
+    const std::string command = lowered(trimmed(query_));
+    if (!command.starts_with(":ev") && !command.starts_with(":cal") && !command.starts_with(":ag") && !command.starts_with(":add")) return;
+    rebuild();
+    selected_ = std::clamp(selected_, 0, std::max(0, static_cast<int>(rows_.size()) - 1));
+    scroll_.setTarget(std::clamp(scroll_.target(), 0.0f, maxScroll()));
+    requestRedraw();
 }
 
 void Launcher::placesChanged() {

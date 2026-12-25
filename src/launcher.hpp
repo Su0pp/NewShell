@@ -97,6 +97,7 @@ public:
         if (open_) changed();
     }
     void placesChanged();  // places looked up for `:location` came in
+    void calendarsChanged();  // for `:event` and `:calendars`
     void wordsChanged();
     // Fades away. Whoever owns the launcher deletes it once finished() is true.
     void close();
@@ -124,7 +125,7 @@ private:
     // One row as the launcher knows it: what it looks like and what Enter does.
     struct Row {
         LauncherRow view;
-        enum class Do { None, App, Copy, Window, Action, Web, Fill, Clip, Setting, ClearAnswers, Location, Backup, Emoji, Pick } what = Do::None;
+        enum class Do { None, App, Copy, Window, Action, Web, Fill, Clip, Setting, ClearAnswers, Location, Backup, Emoji, Pick, EventAdd, EventRemove, CalendarAdd, CalendarRemove } what = Do::None;
         int app = -1;      // an index into apps_
         std::size_t clip = 0;      // an index into the clipboard history
         std::size_t clipHash = 0;  // tells an entry apart after the history changed
@@ -236,6 +237,7 @@ private:
     Point menuAt_{0, 0};
     std::map<std::string, std::pair<int, int>> imageSizes_;  // a copied picture's real size
     std::string confirm_;  // an action that waits for a second Enter
+    std::string calendarMessage_;  // what adding or removing on the calendar pages came to
     std::string backupMessage_;  // what the last save or restore on the :backup page said
     std::chrono::steady_clock::time_point confirmAt_{};
 };

@@ -50,6 +50,9 @@ private:
     std::map<std::string, std::string> found_;  // name to path, "" = nowhere
 };
 
+// Below this many pixels a picture is too small to be a large icon.
+constexpr int smallestLarge = 48;
+
 // The icons of applications, found by the name a window gives itself (its class
 // or app id) through the desktop entries installed on the system.
 class AppIcons {

@@ -380,6 +380,8 @@ void SettingsWindow::act(const Control& clicked) {
             if (key == "displays") show(settingsDisplayPage);
             else if (key == "wallpaper") app_.defer([&app = app_] { app.openSwitcher(""); });
             else if (key == "shortcuts") app_.defer([&app = app_] { app.openLauncher("", ":shortcuts"); });
+            else if (key == "event") app_.defer([&app = app_] { app.openLauncher("", ":event"); });
+            else if (key == "calendars") app_.defer([&app = app_] { app.openLauncher("", ":calendars"); });
             else if (key == "location") app_.defer([&app = app_] { app.openLauncher("", ":location"); });
             else if (displays && key == "forget") app_.forgetDisplays();
             else if (displays && key == "discard") {

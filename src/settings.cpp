@@ -74,6 +74,7 @@ Settings::Settings(std::string file) {
         {"idleSleep", "Idle: sleep after", "Minutes before the computer sleeps. 0: never. Playing music holds this one. With an NVIDIA card try systemctl suspend by hand first: waking up needs the driver set up for it (see the README)", 0, 0, 600, 5, "min"},
         {"weather", "Weather", "The weather where your location is (see :location) in the calendar popup and on the lock screen, from Open-Meteo, asked every 20 minutes. When off, nothing is fetched", 1, 0, 1, 1, ""},
         {"weatherUnit", "Weather: temperature unit", "How temperatures are shown", 0, 0, 1, 1, "", {"Celsius", "Fahrenheit"}},
+        {"eventReminder", "Calendar: remind before", "Minutes before an event that sets no reminder of its own; one that does keeps to it. 0: no reminders at all", 10, 0, 120, 5, "min"},
         {"brightnessTogether", "Brightness: all monitors together", "The slider sets every monitor at once. When off, only the one the control centre is open on", 1, 0, 1, 1, ""},
         {"driveMount", "Drives: mount when plugged in", "Sticks and cards are mounted as soon as they are plugged in. When off, they are mounted when you open them", 0, 0, 1, 1, ""},
         {"colorFormat", "Colour picker: format", "How a picked colour is copied", 0, 0, 2, 1, "", {"#rrggbb", "rgb()", "hsl()"}},

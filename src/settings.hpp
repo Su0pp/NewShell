@@ -67,6 +67,7 @@ public:
     bool weather() const { return value("weather") != 0; }
     bool fahrenheit() const { return value("weatherUnit") != 0; }
     bool brightnessTogether() const { return value("brightnessTogether") != 0; }
+    int eventReminder() const { return static_cast<int>(value("eventReminder")); }
     bool driveMount() const { return value("driveMount") != 0; }
     int colorFormat() const { return static_cast<int>(value("colorFormat")); }
     bool emojiType() const { return value("emojiType") != 0; }

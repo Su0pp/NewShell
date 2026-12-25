@@ -168,7 +168,10 @@ void LayerWindow::draw() {
     };
     if (!empty) {
     paint(scene_.shapes, scene_.pictures, scene_.labels);
+    // A list that scrolls is cut off at its box.
+    if (scene_.listClip.width > 0) renderer.clip(scene_.listClip);
     paint(scene_.list.shapes, scene_.list.pictures, scene_.list.labels);
+    if (scene_.listClip.width > 0) renderer.unclip();
     paint(scene_.top.shapes, scene_.top.pictures, scene_.top.labels);
     }
     app_.egl().swap(eglSurface_, {});

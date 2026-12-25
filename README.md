@@ -32,6 +32,8 @@ picker, a screenshot tool and a handful of small helpers.
 **Popups**
 - Calendar with ISO week numbers, and a weather chip that opens a six-day forecast with hourly detail
   ([Open-Meteo](https://open-meteo.com), no account or key).
+- Events in the calendar: dots on the days that have some, a click on a day lists them, and a notification comes before
+  they start. They are written as text in the launcher, or come from subscribed calendars and `.ics` files.
 - Media popup: large cover, player switcher, seek bar, shuffle and repeat, and a scrolling lyrics column
   with per-word highlighting when the player provides timed lyrics. Scroll it to read ahead; *Resync* goes back
   to the line being sung. Lyrics in other scripts get a romanized line under each line when Kaiku has one,
@@ -74,7 +76,7 @@ picker, a screenshot tool and a handful of small helpers.
   arrows, maths, currency, Greek letters and other symbols alongside the emoji. A pick is copied and typed
   into the window you were in.
 - Pages: clipboard history (text and pictures), word tools (anagrams, fill-in-the-blanks, reverse),
-  `:settings`, `:location`, `:backup` and more (`:help` lists them).
+  `:event`, `:settings`, `:location`, `:backup` and more (`:help` lists them).
 
 **Window overview**
 - Every window at a glance with live previews (Hyprland), search, Alt+Tab-style cycling, dragging windows
@@ -102,6 +104,10 @@ picker, a screenshot tool and a handful of small helpers.
   colours including black) and
   text recognition (tesseract).
 - Screen recording through wf-recorder, wl-screenrec or gpu-screen-recorder, with system sound and mic.
+
+**Screen sharing**
+- The dialog that asks what an app may see: windows and workspaces with live previews, screens, or an area you draw. For
+  xdg-desktop-portal-hyprland, and screens for xdg-desktop-portal-wlr.
 
 **And also**
 - On-screen displays for volume, Caps/Num Lock and devices that connect.
@@ -142,7 +148,7 @@ sudo pacman -S --needed base-devel meson ninja wayland wayland-protocols libglvn
 | nlohmann-json | settings, IPC and state files |
 | libsystemd (sd-bus) | D-Bus: MPRIS, tray, notifications, BlueZ, NetworkManager, logind |
 | libpulse | volume (works on PipeWire through `pipewire-pulse`) |
-| libcurl (7.85 or later) | cover art and the weather |
+| libcurl (7.85 or later) | cover art, the weather and subscribed calendars |
 | libxkbcommon | typing in every keyboard layout |
 | PAM | checking the password on the lock screen |
 
@@ -192,7 +198,8 @@ Run it from the build folder to try it out (`--bottom` puts the bar at the botto
 ./build/NewShell
 ```
 
-To install it into `/usr/local` (the program, plus a `shell-new` link to it, its old name):
+To install it into `/usr/local` (the program, plus links to it: `newshell-share-picker` for [screen sharing](#screen-sharing),
+and `shell-new`, its old name):
 
 ```sh
 sudo meson install -C build
@@ -264,6 +271,55 @@ single window), still wallpapers go through `swaybg`, and night mode uses `gamma
 
 NewShell is a polkit agent, and a session can only have one. Take `hyprpolkitagent`, `polkit-gnome` or
 `polkit-kde-agent` out of your autostart. The log says `password prompts: ready` when it is in charge.
+
+### Screen sharing
+
+On **Hyprland**, xdg-desktop-portal-hyprland asks what to share with a program of its own unless it is told otherwise. In
+`~/.config/hypr/xdph.conf`:
+
+```
+screencopy {
+    custom_picker_binary = /usr/local/bin/newshell-share-picker
+}
+```
+
+Then restart the portal: `systemctl --user restart xdg-desktop-portal-hyprland`. When NewShell is not running, the
+portal's own dialog comes up instead. *Let it share this again without asking* gives the app a token for next time;
+`allow_token_by_default = true` in the same section has the switch on from the start.
+
+On **niri**, sharing goes through xdg-desktop-portal-gnome, which has its own dialog and cannot use another.
+
+Where xdg-desktop-portal-wlr does the sharing (sway, for example), whole screens can be picked. In
+`~/.config/xdg-desktop-portal-wlr/config`:
+
+```ini
+[screencast]
+chooser_type=simple
+chooser_cmd=/usr/local/bin/newshell-share-picker
+```
+
+### Calendars
+
+Type an event into the launcher's `:event` page the way you would say it, or use the plus on a day in the calendar:
+
+| Typed | Becomes |
+|---|---|
+| `dentist tomorrow 14:30 for 45 min @ Main Street 5` | an appointment with a place |
+| `lunch fri 12-13` | an hour on Friday |
+| `gym every monday 18:00` | every week |
+| `trip 3.7. - 10.7.` | whole days |
+
+The day comes before the month (`3.7.`, `3/7`). These events are in `~/.local/share/newshell/calendar.ics`, an ordinary
+iCalendar file.
+
+`:calendars` shows other calendars beside them:
+
+- **By address:** paste the iCal address. In Google Calendar it is *Settings → the calendar → Secret address in iCal
+  format*; Nextcloud, Outlook and others have a similar link. It is fetched every hour, and is for reading only.
+- **From files:** the path of an `.ics` file, or of a folder of them. With [vdirsyncer](https://github.com/pimutils/vdirsyncer)
+  that covers CalDAV accounts.
+
+Reminders come when the event says so, and otherwise 10 minutes before it (*Settings → Calendar*).
 
 ### Idle, locking and sleep
 
@@ -370,6 +426,8 @@ Other launcher pages:
 | Page | What it does |
 |---|---|
 | `:location Helsinki` | sets your location (by name or as `lat lon`) for night mode and the weather |
+| `:event dentist tomorrow 14:30` | adds an event; alone it lists what is coming up |
+| `:calendars` | the calendars that are shown; an address or a path adds one |
 | `:clip` | clipboard history |
 | `:emoji smile`, `:symbols arrow` | emoji and symbols; Enter copies one |
 | `:colors`, `:colors #7aa2f7` | the colour picker and earlier colours; a colour in other formats |
@@ -395,8 +453,10 @@ live in `src/theme.hpp` and `src/config.hpp`.
 | `~/.local/state/newshell/notifications` | muted apps and Do Not Disturb |
 | `~/.local/state/newshell/wallpapers` | the wallpaper of each monitor |
 | `~/.local/state/newshell/weather.json`, `place.json` | the last forecast and the location's name |
-| `~/.local/share/newshell/backups/` | backups |
-| `~/.cache/newshell/` | thumbnails, posters, icons of games, logs |
+| `~/.local/state/newshell/calendars.json` | subscribed calendars (readable only by you: an address can be a key to a calendar) |
+| `~/.local/share/newshell/calendar.ics` | the events you added |
+| `~/.local/share/newshell/backups/` | backups (these hold the calendars' addresses too) |
+| `~/.cache/newshell/` | thumbnails, posters, icons of games, subscribed calendars, logs |
 | `~/Pictures/Wallpapers`, `~/Pictures/Screenshots`, `~/Videos/Recordings` | wallpapers, screenshots and recordings |
 
 ### Environment variables
@@ -432,6 +492,9 @@ Coming from **shell-new**, the old name: its folders are moved to the `newshell`
 - **The screen never dims or locks:** the log says what holds it (`idle: held by ...`).
 - **A protocol error crash:** run with `NEWSHELL_TRACE=1` and attach the end of
   `~/.cache/newshell/wayland-trace.log` to the report.
+- **A game's icon is blurry on the desktop or in the dock:** `NewShell icon steam_app_<id>` lists the pictures that were found
+  for it and their sizes.
+- **Sharing the screen still opens the old dialog:** check the path in `xdph.conf` and restart the portal.
 - **A window shows a letter instead of an icon:** run `NewShell icon <class> <pid>` to see why; usually a
   `.desktop` file with `StartupWMClass=<class>` fixes it.
 - **Wallpaper player problems:** see `~/.local/state/newshell/wallpaper-player.log`. On NVIDIA, try
@@ -445,6 +508,8 @@ Coming from **shell-new**, the old name: its folders are moved to the `newshell`
 | `src/links.*`, `src/drives.*`, `src/ddc.*`, `src/picker.*` | cables and VPNs, USB drives, monitor brightness, the colour picker |
 | `src/polkit.*`, `src/prompt.*`, `src/idle.*` | password prompts, and what happens when nobody is there |
 | `src/bar.*`, `src/panel.*`, `src/launcher.*`, `src/lock.*`, `src/overview.*`, `src/switcher.*` | the shell's surfaces |
+| `src/share.*` | what an app may see of the screen, asked by the desktop portal |
+| `src/agenda.*`, `src/ical.*`, `src/when.*` | calendars: fetching and reminders, iCalendar files, and events written as text |
 | `src/layer.*`, `src/dock.*`, `src/desk*.*`, `src/menu.*` | the dock, the desktop and their menus |
 | `src/scene.*`, `src/renderer.*`, `src/text.*`, `src/egl.*` | layout, OpenGL drawing and text |
 | `src/spring.*`, `src/ui.*`, `src/theme.hpp` | motion and the visual theme |

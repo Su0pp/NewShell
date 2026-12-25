@@ -12,6 +12,7 @@ struct Day {
     int number = 0;        // day of the month
     bool inMonth = false;  // false for the neighbouring months' days
     bool today = false;
+    std::chrono::sys_days date;
 };
 
 struct Week {

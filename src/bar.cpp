@@ -1,5 +1,7 @@
 #include "bar.hpp"
 
+#include "calendar.hpp"
+#include <format>
 #include <wayland-egl.h>
 
 #include <algorithm>
@@ -212,12 +214,19 @@ void Bar::draw() {
         }
         ui_.setLyricIndex(static_cast<float>(lyrics.index), lyrics.lines->id);
     }
+    // Dots in the month, and a day's events, while the calendar can be seen.
+    const bool calendarOpen = ui_.clockPopup() > 0.01f && app_.agenda();
+    const bool agendaOpen = calendarOpen && ui_.agenda() > 0.001f;
+    const std::vector<std::vector<int>>* marks =
+        calendarOpen ? &app_.agenda()->marks(calendar::month(Clock::today(), ui_.monthOffset()).weeks[0].days[0].date) : nullptr;
     const BarState state{.time = Clock::format(theme::clockFormat),
                          .weekday = Clock::format(theme::weekdayFormat),
                          .date = Clock::format(theme::dateFormat),
                          .shortDate = Clock::format(theme::barDateFormat),
                          .today = Clock::today(),
                          .weather = app_.weatherView(),
+                         .marks = marks,
+                         .agenda = agendaOpen ? app_.agendaView(ui_.agendaDay()) : AgendaView{},
                          .atBottom = app_.atBottom(),
                          .media = std::move(mediaState),
                          .unread = app_.notifications() ? static_cast<int>(app_.notifications()->list().size()) : 0,
@@ -482,6 +491,14 @@ void Bar::dragVolume() {
 
 // Does what a click on a control asks for.
 void Bar::activate(const Control& clicked, std::optional<float> seek) {
+    if (clicked.kind == ControlKind::Clock && app_.agenda()) app_.agenda()->update(true);  // files that changed
+    if (clicked.kind == ControlKind::AgendaRemove && app_.agenda()) app_.agenda()->remove(clicked.id);
+    if (clicked.kind == ControlKind::AgendaAdd) {
+        const std::chrono::year_month_day day{std::chrono::sys_days{std::chrono::days{ui_.agendaDay()}}};
+        const std::string words = std::format(":event {}.{}.{}", static_cast<unsigned>(day.day()), static_cast<unsigned>(day.month()),
+                                              day.year() == Clock::today().year() ? "" : std::to_string(static_cast<int>(day.year())));
+        app_.defer([&app = app_, output = output_.name, words] { app.openLauncher(output, words); });
+    }
     if (clicked.kind == ControlKind::Workspace) app_.focusWorkspace(clicked.id);
     if (clicked.kind == ControlKind::Hub) app_.togglePanel(output_);
     if (clicked.kind == ControlKind::Recording) app_.stopRecording();
@@ -580,6 +597,8 @@ void Bar::pointerScrolled(int steps) {
         changed = ui_.scrollApps(steps, scene_.hiddenApps);
     } else if (target) {
         app_.audio().step(*target, -steps * Settings::get().volumeStep());
+    } else if (ui_.agendaOpen()) {
+        changed = ui_.scrollAgenda(steps, scene_.hiddenEvents);
     } else {
         changed = ui_.scroll(steps);
     }

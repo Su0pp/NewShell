@@ -10,7 +10,11 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <iterator>
 #include <map>
+#include <memory>
+
+#include "art.hpp"
 
 namespace {
 
@@ -159,33 +163,125 @@ SteamIconPlaces steamIconPlaces(const std::string& url) {
     return places;
 }
 
-std::vector<unsigned char> largestOfIco(std::vector<unsigned char> bytes) {
-    const auto word = [&](std::size_t at) { return static_cast<std::uint32_t>(bytes[at] | bytes[at + 1] << 8); };
-    const auto number = [&](std::size_t at) { return word(at) | word(at + 2) << 16; };
-    if (bytes.size() < 22 || word(0) != 0 || word(2) != 1) return bytes;
-    const std::size_t count = word(4);
-    if (count == 0 || bytes.size() < 6 + 16 * count) return bytes;
-    std::size_t best = 0, bestEntry = 0;
+namespace {
+
+std::uint32_t half(const std::vector<unsigned char>& bytes, std::size_t at) { return static_cast<std::uint32_t>(bytes[at] | bytes[at + 1] << 8); }
+std::uint32_t whole(const std::vector<unsigned char>& bytes, std::size_t at) { return half(bytes, at) | half(bytes, at + 2) << 16; }
+
+struct IcoEntry {
+    std::size_t at = 0, start = 0, length = 0;  // of the entry, and of its picture; no length: none
+};
+
+IcoEntry largest(const std::vector<unsigned char>& bytes) {
+    if (bytes.size() < 22 || half(bytes, 0) != 0 || half(bytes, 2) != 1) return {};
+    const std::size_t count = half(bytes, 4);
+    if (count == 0 || bytes.size() < 6 + 16 * count) return {};
+    IcoEntry best;
+    std::size_t bestWorth = 0;
     for (std::size_t i = 0; i < count; ++i) {
         const std::size_t entry = 6 + 16 * i;
-        const std::size_t length = number(entry + 8), start = number(entry + 12);
-        if (length < 8 || start > bytes.size() || length > bytes.size() - start) continue;
+        const std::size_t length = whole(bytes, entry + 8), start = whole(bytes, entry + 12);
+        if (length < 40 || start > bytes.size() || length > bytes.size() - start) continue;
         const std::size_t width = bytes[entry] ? bytes[entry] : 256;
-        const std::size_t worth = width * 64 + word(entry + 6);  // of two of a size, the one with more colours
-        if (worth > best) {
-            best = worth;
-            bestEntry = entry;
+        const std::size_t worth = width * 64 + std::min<std::size_t>(half(bytes, entry + 6), 32);  // of two of a size, the one with more colours
+        if (worth > bestWorth) {
+            bestWorth = worth;
+            best = {entry, start, length};
         }
     }
-    if (best == 0) return bytes;
-    const std::size_t length = number(bestEntry + 8), start = number(bestEntry + 12);
-    const auto begin = bytes.begin() + static_cast<std::ptrdiff_t>(start);
-    const auto end = begin + static_cast<std::ptrdiff_t>(length);
+    return best;
+}
+
+bool isPng(const std::vector<unsigned char>& bytes, std::size_t at) {
     static constexpr unsigned char png[] = {0x89, 'P', 'N', 'G'};
-    if (std::equal(std::begin(png), std::end(png), begin)) return {begin, end};
+    return bytes.size() - at >= 4 && std::equal(std::begin(png), std::end(png), bytes.begin() + static_cast<std::ptrdiff_t>(at));
+}
+
+}  // namespace
+
+std::vector<unsigned char> largestOfIco(std::vector<unsigned char> bytes) {
+    const IcoEntry entry = largest(bytes);
+    if (entry.length == 0) return bytes;
+    const auto begin = bytes.begin() + static_cast<std::ptrdiff_t>(entry.start);
+    const auto end = begin + static_cast<std::ptrdiff_t>(entry.length);
+    if (isPng(bytes, entry.start)) return {begin, end};
     std::vector<unsigned char> one{0, 0, 1, 0, 1, 0};
-    one.insert(one.end(), bytes.begin() + static_cast<std::ptrdiff_t>(bestEntry), bytes.begin() + static_cast<std::ptrdiff_t>(bestEntry) + 12);
+    const auto about = bytes.begin() + static_cast<std::ptrdiff_t>(entry.at);
+    one.insert(one.end(), about, about + 12);
     one.insert(one.end(), {22, 0, 0, 0});
     one.insert(one.end(), begin, end);
     return one;
+}
+
+// A bitmap without its file header, bottom row first and said to be twice as high: below the colours lies a mask
+// with a bit for each clear pixel.
+std::shared_ptr<Image> imageOfIco(const std::vector<unsigned char>& bytes) {
+    const IcoEntry entry = largest(bytes);
+    if (entry.length == 0 || isPng(bytes, entry.start)) return nullptr;
+    const std::size_t head = whole(bytes, entry.start);
+    const std::size_t width = whole(bytes, entry.start + 4), height = whole(bytes, entry.start + 8) / 2;
+    const std::size_t depth = half(bytes, entry.start + 14);
+    if (head < 40 || head > entry.length || width == 0 || width > 1024 || height != width || whole(bytes, entry.start + 16) != 0) return nullptr;
+    if (depth != 1 && depth != 4 && depth != 8 && depth != 24 && depth != 32) return nullptr;
+    std::size_t colours = depth <= 8 ? whole(bytes, entry.start + 32) : 0;
+    if (depth <= 8 && (colours == 0 || colours > (std::size_t{1} << depth))) colours = std::size_t{1} << depth;
+    const std::size_t stride = (width * depth + 31) / 32 * 4, maskStride = (width + 31) / 32 * 4;
+    const std::size_t palette = head, pixels = palette + colours * 4, mask = pixels + stride * height;
+    if (mask > entry.length) return nullptr;
+    const bool masked = mask + maskStride * height <= entry.length;
+    const unsigned char* data = bytes.data() + entry.start;
+    auto image = std::make_shared<Image>();
+    image->size = static_cast<int>(width);
+    image->pixels.resize(width * height * 4);
+    bool anyAlpha = false;
+    if (depth == 32)
+        for (std::size_t i = 0; i < width * height && !anyAlpha; ++i) anyAlpha = data[pixels + i * 4 + 3] != 0;
+    for (std::size_t y = 0; y < height; ++y) {
+        const unsigned char* row = data + pixels + (height - 1 - y) * stride;
+        const unsigned char* clear = data + mask + (height - 1 - y) * maskStride;
+        unsigned char* out = image->pixels.data() + y * width * 4;
+        for (std::size_t x = 0; x < width; ++x, out += 4) {
+            const unsigned char* bgr = nullptr;
+            unsigned alpha = 255;
+            if (depth >= 24) {
+                bgr = row + x * depth / 8;
+                if (anyAlpha) alpha = bgr[3];
+            } else {
+                const std::size_t index = (row[x * depth / 8] >> (8 - depth - x * depth % 8)) & ((1U << depth) - 1);
+                if (index >= colours) continue;
+                bgr = data + palette + index * 4;
+            }
+            if (!anyAlpha && masked && (clear[x / 8] >> (7 - x % 8) & 1)) alpha = 0;
+            for (int c = 0; c < 3; ++c) out[c] = static_cast<unsigned char>((bgr[2 - c] * alpha + 127) / 255);
+            out[3] = static_cast<unsigned char>(alpha);
+        }
+    }
+    return image;
+}
+
+std::string steamIconSteps(const std::string& game) {
+    std::string out;
+    std::string icon;
+    for (const std::string& steam : steamFolders()) {
+        const std::string list = steam + "/appcache/appinfo.vdf";
+        if (access(list.c_str(), R_OK) != 0) continue;
+        const std::string found = steamIconHash(list, game);
+        out += "  " + list + ": " + (found.empty() ? "no icon named" : "icon " + found) + "\n";
+        if (icon.empty()) icon = found;
+    }
+    if (icon.empty()) return out.empty() ? "  Steam's appinfo.vdf was not found\n" : out;
+    const SteamIconPlaces places = steamIconPlaces(std::string(scheme) + game + "/" + icon);
+    bool here = false;
+    for (const std::string& file : places.files) {
+        std::vector<unsigned char> bytes;
+        const Mapped mapped(file);
+        if (mapped.view().empty()) continue;
+        here = true;
+        bytes.assign(mapped.view().begin(), mapped.view().end());
+        const IcoEntry entry = largest(bytes);
+        const int width = entry.length ? (bytes[entry.at] ? bytes[entry.at] : 256) : 0;
+        out += "  " + file + ": " + (entry.length ? "largest picture " + std::to_string(width) + " pixels, " + (isPng(bytes, entry.start) ? "PNG" : "bitmap") : "not an .ico") + "\n";
+    }
+    if (!here) out += "  not on this computer; the shell fetches " + places.addresses.front() + "\n";
+    return out;
 }

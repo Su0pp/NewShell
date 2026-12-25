@@ -1,5 +1,5 @@
 project('NewShell', ['cpp', 'c'],
-  version: '0.54.2',
+  version: '0.55.0',
   license: 'GPL-3.0-or-later',
   license_files: ['LICENSE'],
   meson_version: '>=1.1',
@@ -74,7 +74,7 @@ executable('NewShell',
    'src/icons.cpp', 'src/tray.cpp', 'src/bluetooth.cpp', 'src/wifi.cpp',
   'src/lyrics.cpp', 'src/system.cpp', 'src/power.cpp', 'src/sysmon.cpp', 'src/animated.cpp', 'src/backup.cpp', 'src/palette.cpp', 'src/panel.cpp', 'src/notifications.cpp', 'src/toast.cpp', 'src/songcard.cpp', 'src/wallpapers.cpp', 'src/switcher.cpp',
    'src/auth.cpp', 'src/calc.cpp', 'src/desktop.cpp', 'src/launcher.cpp', 'src/backdrop.cpp', 'src/logind.cpp', 'src/polkit.cpp', 'src/prompt.cpp', 'src/idle.cpp', 'src/links.cpp', 'src/drives.cpp', 'src/ddc.cpp', 'src/colour.cpp', 'src/picker.cpp', 'src/lock.cpp', 'src/catcher.cpp', 'src/osd.cpp', 'src/watch.cpp', 'src/sun.cpp', 'src/capture.cpp', 'src/dmabuf.cpp', 'src/capture_overlay.cpp', 'src/recorder.cpp', 'src/overview.cpp', 'src/gamehold.cpp', 'src/displays.cpp', 'src/settings_window.cpp', 'src/settings_page.cpp',
-   'src/steamicons.cpp', 'src/resting.cpp', 'src/layer.cpp', 'src/menu.cpp', 'src/dock.cpp', 'src/deskfiles.cpp', 'src/desk.cpp'],
+   'src/steamicons.cpp', 'src/share.cpp', 'src/ical.cpp', 'src/when.cpp', 'src/agenda.cpp', 'src/resting.cpp', 'src/layer.cpp', 'src/menu.cpp', 'src/dock.cpp', 'src/deskfiles.cpp', 'src/desk.cpp'],
   protocol_sources,
   dependencies: [wayland_client, wayland_egl, egl, gles, pangocairo, json, systemd, curl, pixbuf, gio,
                  threads, pulse, xkbcommon, pam_dep, gbm, drm],
@@ -82,3 +82,6 @@ executable('NewShell',
 
 # shell-new was its name before: the old name keeps working in existing configs.
 install_symlink('shell-new', install_dir: get_option('bindir'), pointing_to: 'NewShell')
+
+# What the desktop portal starts to ask which window or screen an app may see (see share.hpp).
+install_symlink('newshell-share-picker', install_dir: get_option('bindir'), pointing_to: 'NewShell')

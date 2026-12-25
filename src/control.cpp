@@ -17,6 +17,7 @@
 #include "backup.hpp"
 #include "config.hpp"
 #include "icons.hpp"
+#include "steamicons.hpp"
 
 namespace control {
 namespace {
@@ -66,6 +67,16 @@ void usage(std::FILE* to) {
     std::fprintf(to, "  %-22s %s\n", "icon <class> [pid]", "show how a window's icon is looked for (class and pid: hyprctl clients)");
 }
 
+// Whether a process has a signal blocked, as the shell has those it reads. An older shell that is
+// still running wouldn't know a newer signal, and would be ended by it.
+bool blocks(pid_t pid, int number) {
+    std::ifstream in("/proc/" + std::to_string(pid) + "/status");
+    for (std::string line; std::getline(in, line);) {
+        if (line.starts_with("SigBlk:")) return std::strtoull(line.c_str() + 7, nullptr, 16) >> (number - 1) & 1;
+    }
+    return false;
+}
+
 // The running shells: programs of this user made from NewShell (or shell-new, its old name) that are not themselves a command.
 std::vector<pid_t> shells() {
     std::vector<pid_t> found;
@@ -98,20 +109,11 @@ std::vector<pid_t> shells() {
             if (!arg.empty() && !arg.starts_with("--")) isCommandLine = true;
             at = next;
         }
-        if (!isCommandLine) found.push_back(pid);
+        // Nor one the desktop portal has started to ask what to share: only a shell has this blocked.
+        if (!isCommandLine && blocks(pid, SIGRTMIN)) found.push_back(pid);
     }
     closedir(proc);
     return found;
-}
-
-// Whether a process has a signal blocked, as the shell has those it reads. An older shell that is
-// still running wouldn't know a newer signal, and would be ended by it.
-bool blocks(pid_t pid, int number) {
-    std::ifstream in("/proc/" + std::to_string(pid) + "/status");
-    for (std::string line; std::getline(in, line);) {
-        if (line.starts_with("SigBlk:")) return std::strtoull(line.c_str() + 7, nullptr, 16) >> (number - 1) & 1;
-    }
-    return false;
 }
 
 }  // namespace
@@ -135,6 +137,7 @@ int run(int argc, char** argv) {
         AppIcons icons{std::string(config::iconTheme)};
         std::string steps;
         icons.forApp(argv[2], argc > 3 ? std::atoi(argv[3]) : 0, &steps);
+        if (const std::string name = argv[2]; name.starts_with("steam_app_")) steps += "on the desktop and in the dock:\n" + steamIconSteps(name.substr(10));
         std::fputs(steps.c_str(), stdout);
         return EXIT_SUCCESS;
     }

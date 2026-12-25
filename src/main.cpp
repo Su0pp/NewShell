@@ -9,6 +9,7 @@
 
 #include "app.hpp"
 #include "control.hpp"
+#include "share.hpp"
 
 extern char** environ;
 
@@ -51,6 +52,8 @@ void moveOldFolders() {
 
 int main(int argc, char** argv) {
     takeOldVariables();
+    // The desktop portal asks what an app may see.
+    if (share::isPicker(argc, argv)) return share::run(argc, argv);
     // `NewShell toggle overview` and the like talk to the shell that is running.
     if (control::isCommand(argc, argv)) return control::run(argc, argv);
 

@@ -739,6 +739,23 @@ bool unhelpfulProgram(const std::string& name) {
            name.starts_with("pressure-vessel") || name.starts_with("srt-") || name.starts_with("wine");
 }
 
+// Rounds the corners, as those of icons are.
+void roundOff(Image& image) {
+    const float size = static_cast<float>(image.size), radius = size * 0.2f;
+    for (int y = 0; y < image.size; ++y) {
+        for (int x = 0; x < image.size; ++x) {
+            const float px = static_cast<float>(x) + 0.5f, py = static_cast<float>(y) + 0.5f;
+            const float dx = std::max({radius - px, px - (size - radius), 0.0f}), dy = std::max({radius - py, py - (size - radius), 0.0f});
+            const float keep = std::clamp(radius - std::hypot(dx, dy) + 0.5f, 0.0f, 1.0f);
+            if (keep >= 1) continue;
+            for (int c = 0; c < 4; ++c) {
+                unsigned char& value = image.pixels[static_cast<std::size_t>(y * image.size + x) * 4 + static_cast<std::size_t>(c)];
+                value = static_cast<unsigned char>(static_cast<float>(value) * keep + 0.5f);
+            }
+        }
+    }
+}
+
 // The middle of a picture as a square, for a game that has only a cover to show.
 std::shared_ptr<Image> croppedSquare(const std::string& path) {
     GdkPixbuf* whole = gdk_pixbuf_new_from_file(path.c_str(), nullptr);
@@ -756,6 +773,7 @@ std::shared_ptr<Image> croppedSquare(const std::string& path) {
             gsize length = 0;
             if (gdk_pixbuf_save_to_buffer(part, &data, &length, "png", nullptr, nullptr)) {
                 image = iconFromBytes(std::vector<unsigned char>(data, data + length));
+                if (image) roundOff(*image);
                 g_free(data);
             }
             g_object_unref(part);
@@ -820,6 +838,9 @@ std::shared_ptr<const Image> AppIcons::steamGame(const std::string& id, std::str
         return icon;
     }
     if (note) *note += "  no steam_icon_" + id + " in any icon theme\n";
+    // For the dock and the desktop a tiny square picture is the last choice, after the middle of the cover.
+    const int enough = size_ > 64 ? smallestLarge : 16;
+    std::shared_ptr<Image> tiny;
     const std::string home = environment("HOME", "");
     for (const std::string& steam : {home + "/.local/share/Steam", home + "/.steam/steam", home + "/.steam/root",
                                      home + "/.var/app/com.valvesoftware.Steam/.local/share/Steam",
@@ -829,7 +850,10 @@ std::shared_ptr<const Image> AppIcons::steamGame(const std::string& id, std::str
         if (!fs::is_directory(cache, error)) continue;
         const std::string old = cache + "/" + id + "_icon.jpg";
         if (isFile(old))
-            if (auto icon = iconFromBytes(readFile(old))) return icon;
+            if (auto icon = iconFromBytes(readFile(old))) {
+                if (icon->size >= enough) return icon;
+                tiny = icon;
+            }
         // Newer Steam keeps a game's pictures in a folder of its own: the icon is the square one.
         // (A picture is measured from its header: decoding pads every picture to a square.)
         int tried = 0;
@@ -845,10 +869,14 @@ std::shared_ptr<const Image> AppIcons::steamGame(const std::string& id, std::str
             listing += "    " + path.filename().string() + " " + std::to_string(width) + "x" + std::to_string(height) + "\n";
             if (width != height || width < 16 || width > 512) continue;
             if (auto icon = iconFromBytes(readFile(path.string()))) {
-                if (note) *note += "  found a square picture " + path.string() + "\n";
-                return icon;
+                if (note) *note += "  found a square picture " + path.string() + ", " + std::to_string(width) + " pixels\n";
+                if (width >= enough) return icon;
+                if (!tiny) tiny = icon;
             }
         }
+        for (const char* cover : {"_library_600x900.jpg", "_header.jpg"})
+            if (const std::string path = cache + "/" + id + cover; isFile(path))
+                if (auto icon = croppedSquare(path)) return icon;
         if (note) *note += "  " + cache + "/" + id + ": " + std::to_string(tried) + " pictures, none square:\n" + listing;
         // No icon of its own: the middle of the cover will do.
         for (const char* cover : {"library_600x900.jpg", "header.jpg"}) {
@@ -863,7 +891,7 @@ std::shared_ptr<const Image> AppIcons::steamGame(const std::string& id, std::str
             }
         }
     }
-    return nullptr;
+    return tiny;
 }
 
 std::shared_ptr<const Image> AppIcons::forApp(const std::string& appId, int pid, std::string* note) {

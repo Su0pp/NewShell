@@ -96,6 +96,20 @@ struct LyricRows {
     int small = 1, large = 1, romanSmall = 0, romanLarge = 0;
 };
 
+// A day's events in the calendar popup.
+struct AgendaView {
+    std::string title;
+    struct Row {
+        std::string title, about, uid;
+        int source = 0;  // whose, for the colour
+        bool own = false;
+    };
+    std::vector<Row> rows;
+};
+constexpr int agendaRows = 4;  // as many as fit
+// The colour of a calendar, by its place in the list.
+theme::Color calendarColour(int source);
+
 struct BarState {
     std::string time;
     std::string weekday;
@@ -103,6 +117,8 @@ struct BarState {
     std::string shortDate;  // in the bar, left of the time
     std::chrono::year_month_day today;
     WeatherView weather;
+    const std::vector<std::vector<int>>* marks = nullptr;  // whose events the shown month's 42 days have
+    AgendaView agenda;
     bool atBottom = false;
     MediaState media;
     int unread = 0;     // notifications waiting, for the hub button's dot
@@ -302,6 +318,7 @@ struct Scene {
     int hiddenApps = 0;         // rows the app list can be scrolled by
     int hiddenDevices = 0;      // likewise in the device list
     int hiddenEntries = 0;      // and in a tray menu
+    int hiddenEvents = 0;  // of a day in the calendar popup
     int hiddenDevicesBt = 0;    // and on the control centre's Bluetooth page
     int hiddenNetworks = 0;     // and on its Wi-Fi page
     int hiddenNotes = 0;        // and in its notification list

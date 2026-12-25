@@ -30,6 +30,7 @@ Month month(year_month_day today, int offset) {
             cell.number = static_cast<int>(static_cast<unsigned>(parts.day()));
             cell.inMonth = parts.year() / parts.month() == shown;
             cell.today = parts == today;
+            cell.date = date;
             week.current |= cell.today;
             date += days{1};
         }

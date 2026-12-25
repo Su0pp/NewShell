@@ -94,6 +94,7 @@ void App::reloadState() {
     if (wallpapers_) wallpapers_->reloadState();
     if (launcher_) launcher_->reloadPrefs();
     if (dockModel_) dockModel_->reload();
+    if (agenda_) agenda_->reload();
     redrawAll();
 }
 
@@ -177,6 +178,7 @@ App::App(bool atBottom) : atBottom_(atBottom) {
         clipboard_ = std::make_unique<Clipboard>();
         words_ = std::make_unique<Words>();
         weather_ = std::make_unique<Weather>();
+        agenda_ = std::make_unique<Agenda>();
         wallpapers_ = std::make_unique<Wallpapers>();
         // The wallpaper theme from the start, so that nothing is drawn in the wrong colours first.
         wallpapers_->startFollowing();
@@ -194,6 +196,7 @@ App::App(bool atBottom) : atBottom_(atBottom) {
         ddc_ = std::make_unique<Ddc>();
         backlight_ = sys::readBacklight();
         idle_ = std::make_unique<Idle>(*this, idleNotifier_, outputPower_, input_ ? input_->seat() : nullptr, shm_);
+        shareServer_ = std::make_unique<share::Server>();
         ready_ = true;
         displays_ = std::make_unique<Displays>(
             [] { return wl_display_connect(nullptr); },
@@ -222,6 +225,10 @@ void App::cleanup() {
     idle_.reset();  // the screens come on, if they were off
     prompt_.reset();
     polkit_.reset();
+    shareAreas_.clear();
+    share_.reset();
+    shareFrames_.clear();
+    shareServer_.reset();
     pickers_.clear();
     pickFrames_.clear();
     links_.reset();
@@ -257,6 +264,7 @@ void App::cleanup() {
     logind_.reset();
     tray_.reset();
     audio_.reset();
+    agenda_.reset();
     media_.reset();
     art_.reset();
     renderer_.reset();
@@ -296,6 +304,9 @@ PointerTarget* App::targetFor(const wl_surface* surface) const {
         if (PointerTarget* target = lock_->targetFor(surface)) return target;
     }
     if (prompt_ && prompt_->surface() == surface) return prompt_.get();
+    for (const auto& area : shareAreas_)
+        if (area->surface() == surface) return area.get();
+    if (share_ && share_->surface() == surface) return share_.get();
     if (menu_ && menu_->surface() == surface) return menu_.get();
     if (typing_ && typing_->surface() == surface) return typing_.get();
     for (const auto& output : outputs_) {
@@ -421,6 +432,9 @@ void App::waitForEvents() {
         {gameHold_.fd(), POLLIN, 0},  // seen by updateGameMode()
         {displays_ ? displays_->fd() : -1, POLLIN, 0},
         {deskFolder_ ? deskFolder_->fd() : -1, POLLIN, 0},
+        {shareServer_ ? shareServer_->fd() : -1, POLLIN, 0},
+        {shareServer_ ? shareServer_->clientFd() : -1, POLLIN, 0},
+        {agenda_ ? agenda_->fd() : -1, POLLIN, 0},
     };
 
     // Without a deadline the process sleeps until something happens.
@@ -428,6 +442,7 @@ void App::waitForEvents() {
         const Settings& settings = Settings::get();
         weather_->update(settings.nightLatitude(), settings.nightLongitude(), settings.weather());
     }
+    if (agenda_) agenda_->update();
     int timeout = media_ ? media_->timeout() : -1;
     const int trayWait = tray_ ? tray_->timeout() : -1;
     const int bluetoothWait = bluetooth_ ? bluetooth_->timeout() : -1;
@@ -475,7 +490,7 @@ void App::waitForEvents() {
         if (wait >= 0) glideWait = glideWait < 0 ? wait : std::min(glideWait, wait);
     }
     for (const int wait :
-         {cava_.timeout(), audio_->timeout(), trayWait, bluetoothWait, notificationWait, songWait, wifiWait, repeatWait, lyricsWait, glideWait, clipboardWait, blinkWait, osdWait, ledWait, sunWait, powerWait, systemWait, themeWait, trimWait, overviewWait, weatherWait, polkitWait, idleWait, linksWait, drivesWait, brightnessWait(), gameHold_.timeout(), desktopWait(), displays_ ? displays_->timeout() : -1, configAt_ ? 50 : -1, settingsWindow_ ? settingsWindow_->blinkWait() : -1}) {
+         {cava_.timeout(), audio_->timeout(), trayWait, bluetoothWait, notificationWait, songWait, wifiWait, repeatWait, lyricsWait, glideWait, clipboardWait, blinkWait, osdWait, ledWait, sunWait, powerWait, systemWait, themeWait, trimWait, overviewWait, weatherWait, polkitWait, idleWait, linksWait, drivesWait, brightnessWait(), shareWait(), agenda_ ? agenda_->timeout() : -1, gameHold_.timeout(), desktopWait(), displays_ ? displays_->timeout() : -1, configAt_ ? 50 : -1, settingsWindow_ ? settingsWindow_->blinkWait() : -1}) {
         if (wait >= 0) timeout = timeout < 0 ? wait : std::min(timeout, wait);
     }
     if (progressMoving()) {
@@ -541,6 +556,11 @@ void App::waitForEvents() {
         if (launcher_ && launcher_->isOpen()) launcher_->placesChanged();
         changed = true;
     }
+    if (fds[36].revents & POLLIN && agenda_ && agenda_->collect()) {
+        redrawAll();
+        if (launcher_ && launcher_->isOpen()) launcher_->calendarsChanged();
+    }
+    checkAgenda();
     checkPower();
     checkDevices();
     checkSystem();
@@ -640,6 +660,9 @@ void App::waitForEvents() {
     tickSettings();
     if (fds[33].revents & POLLIN && deskFolder_ && deskFolder_->process()) deskChanged();
     tickDesktop();
+    if (shareServer_ && ((fds[34].revents | fds[35].revents) & (POLLIN | POLLHUP | POLLERR)))
+        if (std::optional<share::Request> request = shareServer_->process()) beginShare(std::move(*request));
+    tickShare();
     if (nextTick_ && std::chrono::steady_clock::now() >= *nextTick_) tickProgress();
     // A panel that has finished sliding out goes now, outside its own drawing.
     if (panel_ && panel_->finished()) {
@@ -659,11 +682,12 @@ void App::waitForEvents() {
         windowCapture_->tick();
         std::vector<WindowCapture::Result> pictures = windowCapture_->take();
         if (overview_ && !pictures.empty()) overview_->capturesArrived(std::move(pictures));
+        else if (share_ && !pictures.empty()) share_->capturesArrived(pictures);
         else if (!pictures.empty())
             for (auto& output : outputs_)
                 if (output->dock) output->dock->capturesArrived(pictures);
         const bool previews = std::ranges::any_of(outputs_, [](const auto& output) { return output->dock && output->dock->previewing(); });
-        if (!overview_ && !backdropCapture_ && !previews) windowCapture_->trim();  // the GPU memory goes back
+        if (!overview_ && !backdropCapture_ && !share_ && !previews) windowCapture_->trim();  // the GPU memory goes back
     }
     tickCapture();
     if (backdropCapture_ && (backdropCapture_->finished() || std::chrono::steady_clock::now() >= backdropDeadline_))
@@ -682,7 +706,7 @@ void App::waitForEvents() {
     if (song_ && song_->finished()) song_.reset();
     // When the last popup is gone, what it used (pictures, text, lists) is given back to the system a moment later:
     // the allocator keeps freed memory otherwise, and the shell would stay as big as its busiest moment.
-    const bool popups = panel_ || switcher_ || launcher_ || overview_ || capture_ || (windowCapture_ && !windowCapture_->idle()) || backdropCapture_;
+    const bool popups = panel_ || switcher_ || launcher_ || overview_ || capture_ || share_ || (windowCapture_ && !windowCapture_->idle()) || backdropCapture_;
     if (popups) {
         popupsWere_ = true;
         trimAt_.reset();
@@ -1816,7 +1840,12 @@ std::shared_ptr<const Image> App::steamIcon(const std::string& game, bool& settl
     // The one Steam installed, the one it knows (here or on its server), and what else it has of the game.
     if (std::shared_ptr<const Image> icon = bigIcon("steam_icon_" + game)) return icon;
     if (const std::string url = steamIconUrl(game); !url.empty()) {
-        if (std::shared_ptr<const Image> icon = art_->get(url)) return icon;
+        if (std::shared_ptr<const Image> icon = art_->get(url)) {
+            if (icon->size >= smallestLarge) return icon;
+            // Some games have only a tiny one: their cover looks better.
+            const std::shared_ptr<const Image> other = bigAppIcon("steam_app_" + game);
+            return other && other->size > icon->size ? other : icon;
+        }
         settled = !art_->loading(url);
     }
     return bigAppIcon("steam_app_" + game);
@@ -1973,6 +2002,15 @@ void App::dismissPopups() {
         syncPrompt(true);
         return;
     }
+    if (!shareAreas_.empty()) {
+        shareAreas_.clear();
+        if (share_) share_->hide(false);
+        return;
+    }
+    if (share_ && share_->isOpen()) {
+        share_->escape();
+        return;
+    }
     if (picking()) {
         closePicker();
         return;
@@ -2085,6 +2123,14 @@ void App::typed(const KeyPress& press) {
         prompt_->typed(press);
         return;
     }
+    if (!shareAreas_.empty()) {
+        for (const auto& area : shareAreas_) area->typed(press);  // only one has an area
+        return;
+    }
+    if (share_ && share_->isOpen()) {
+        share_->typed(press);
+        return;
+    }
     if (!pickers_.empty()) {
         // The one the pointer is on; the keyboard may be with another.
         for (const auto& picker : pickers_)
@@ -2127,6 +2173,111 @@ void App::typed(const KeyPress& press) {
         return;
     }
     if (Desk* desk = deskOn(deskKeyboard_)) desk->typed(press);
+}
+
+// ---- What to share with an app ---------------------------------------------------------
+
+void App::beginShare(share::Request request) {
+    // Behind the lock screen nobody is there to answer.
+    if (lock_ || outputs_.empty()) {
+        shareServer_->answer("");
+        return;
+    }
+    const auto now = std::chrono::steady_clock::now();
+    bool popups = panel_ || launcher_ || switcher_ || overview_ || song_ || capture_;
+    for (const auto& output : outputs_)
+        if (output->bar && output->bar->popupOpen()) popups = true;
+    overview_.reset();
+    backdropCapture_.reset();
+    capture_.reset();
+    clearForFullScreen();
+    shareRequest_ = std::move(request);
+    shareWaiting_ = true;
+    shareAt_ = now + std::chrono::milliseconds(popups ? 320 : 0);
+}
+
+void App::endShare() {
+    if (shareServer_) shareServer_->answer("");
+    shareAreas_.clear();
+    share_.reset();
+    shareFrames_.clear();
+    shareRequest_.reset();
+    shareWaiting_ = false;
+    shareAnswer_.clear();
+}
+
+int App::shareWait() const {
+    if (!shareRequest_ && !share_) return -1;
+    if (share_) return shareServer_->waiting() ? share_->timeout() : 0;
+    return std::max(0, static_cast<int>(std::chrono::ceil<std::chrono::milliseconds>(shareAt_ - std::chrono::steady_clock::now()).count()));
+}
+
+void App::tickShare() {
+    const auto now = std::chrono::steady_clock::now();
+    if (!shareRequest_ && !share_) return;
+    // Nobody waits for the answer any more: the app has stopped asking. Or the screen got locked.
+    if (!shareServer_->waiting() || lock_) {
+        endShare();
+        return;
+    }
+    if (shareWaiting_ && now >= shareAt_) {
+        shareWaiting_ = false;
+        if (screencopy_ && shm_)
+            for (const auto& output : outputs_)
+                shareFrames_.emplace_back(output->name, std::make_unique<OutputCapture>(shm_, shmFormats_, screencopy_, output->handle));
+        shareAt_ = now + std::chrono::milliseconds(700);
+    }
+    if (shareRequest_ && !shareWaiting_ &&
+        (now >= shareAt_ || std::ranges::all_of(shareFrames_, [](const auto& frame) { return frame.second->finished(); }))) {
+        std::map<std::string, std::shared_ptr<const Image>> screens;
+        for (const auto& [name, frame] : shareFrames_) {
+            if (!frame->finished() || !frame->frame().data) continue;
+            const OutputCapture::Frame& f = frame->frame();
+            screens[name] = capture::toImage(f.data, f.width, f.height, f.stride, f.format, f.flipped, 1000, newImageId(), 1);
+        }
+        shareFrames_.clear();
+        const std::string focused = wm_ ? wm_->focusedMonitor() : std::string{};
+        Output* chosen = nullptr;
+        for (auto& output : outputs_)
+            if (!chosen || output->name == focused) chosen = output.get();
+        share::Request request = std::move(*shareRequest_);
+        shareRequest_.reset();
+        if (!chosen) {
+            endShare();
+            return;
+        }
+        share_ = std::make_unique<SharePicker>(*this, chosen->handle, chosen->name, std::move(request), std::move(screens));
+    }
+    if (!share_) return;
+    share_->tick();
+    if (share_->takeWantsArea()) {
+        share_->hide(true);
+        for (const auto& output : outputs_) shareAreas_.push_back(std::make_unique<ShareArea>(*this, output->handle, output->name));
+    }
+    bool back = false;
+    if (std::ranges::any_of(shareAreas_, [](const auto& area) { return area->drawing(); }))
+        for (const auto& area : shareAreas_)
+            if (!area->drawing()) area->clear();
+    for (const auto& area : shareAreas_) {
+        if (const auto drawn = area->takeResult()) {
+            share_->area(area->outputName(), drawn->x, drawn->y, drawn->width, drawn->height);
+            shareAreas_.clear();
+            break;
+        }
+        back |= area->takeCancelled();
+    }
+    if (back) {
+        shareAreas_.clear();
+        share_->hide(false);
+    }
+    if (const auto answer = share_->takeAnswer()) shareAnswer_ = *answer;
+    // The app hears it when the dialog is gone, so that it is not in the first picture shared.
+    if (share_->finished()) {
+        shareServer_->answer(shareAnswer_);
+        shareAnswer_.clear();
+        share_.reset();
+        redrawAll();
+    }
 }
 
 // ---- The dock, the desktop and their menu ---------------------------------------------
@@ -2338,6 +2489,86 @@ void App::syncTheme(bool instant) {
     redrawEverything();
 }
 
+namespace {
+// The time here as the calendar counts it.
+ical::Civil civilOf(std::time_t at) {
+    std::tm local{};
+    localtime_r(&at, &local);
+    return ical::civil(local.tm_year + 1900, local.tm_mon + 1, local.tm_mday, local.tm_hour * 3600 + local.tm_min * 60 + local.tm_sec);
+}
+std::string clockText(std::time_t at) {
+    std::tm local{};
+    localtime_r(&at, &local);
+    return std::format("{:02}:{:02}", local.tm_hour, local.tm_min);
+}
+}  // namespace
+
+AgendaView App::agendaView(std::int64_t day) const {
+    AgendaView view;
+    const std::chrono::sys_days date{std::chrono::days{day}};
+    const std::int64_t today = std::chrono::sys_days{Clock::today()}.time_since_epoch().count();
+    if (day == today) view.title = "Today";
+    else if (day == today + 1) view.title = "Tomorrow";
+    else if (day == today - 1) view.title = "Yesterday";
+    else {
+        const std::time_t noon = ical::hereAt(day * 86400 + 43200);
+        std::tm local{};
+        localtime_r(&noon, &local);
+        char text[48];
+        std::strftime(text, sizeof text, "%a %-d %B", &local);
+        view.title = text;
+    }
+    if (!agenda_) return view;
+    const std::time_t from = ical::hereAt(day * 86400), to = ical::hereAt((day + 1) * 86400);
+    for (const Agenda::Entry& entry : agenda_->onDay(date)) {
+        AgendaView::Row row;
+        row.title = entry.title;
+        row.uid = entry.uid;
+        row.source = entry.source;
+        row.own = entry.own && !entry.uid.empty();
+        // One that goes on from the day before, or into the next, says only what happens on this one.
+        if (entry.allDay || (entry.start < from && entry.end >= to)) row.about = "All day";
+        else if (entry.start < from) row.about = "Until " + clockText(entry.end);
+        else if (entry.end > to) row.about = "From " + clockText(entry.start);
+        else row.about = clockText(entry.start) + (entry.end > entry.start ? " \u2013 " + clockText(entry.end) : "");
+        if (!entry.place.empty()) row.about += "  \u00b7  " + entry.place;
+        else if (!entry.own) row.about += "  \u00b7  " + entry.calendar;
+        view.rows.push_back(std::move(row));
+    }
+    return view;
+}
+
+// Reminders of what is about to start.
+void App::checkAgenda() {
+    if (!agenda_) return;
+    for (const Agenda::Reminder& reminder : agenda_->takeReminders(Settings::get().eventReminder())) {
+        const Agenda::Entry& entry = reminder.entry;
+        const std::int64_t minutes = (reminder.left + 30) / 60;
+        std::string when;
+        if (entry.allDay) {
+            when = spokenTime(civilOf(entry.start), civilOf(entry.end), true, civilOf(std::time(nullptr)));
+        } else {
+            when = minutes < 1 ? "Now" : minutes == 1 ? "In a minute" : minutes < 60 ? std::format("In {} minutes", minutes)
+                   : minutes < 24 * 60 ? std::format("In {} h", minutes / 60) + (minutes % 60 ? std::format(" {} min", minutes % 60) : "") : "";
+            const std::string at = minutes < 24 * 60 ? clockText(entry.start) + (entry.end > entry.start && entry.end - entry.start < 86400 ? " \u2013 " + clockText(entry.end) : "")
+                                                     : spokenTime(civilOf(entry.start), civilOf(entry.end), false, civilOf(std::time(nullptr)));
+            when += (when.empty() ? "" : "  \u00b7  ") + at;
+        }
+        if (!entry.place.empty()) when += "  \u00b7  " + entry.place;
+        if (!notifications_) {
+            showOsd({OsdEvent::Kind::Card, "\U000F00F0", entry.title, when, 0, false, false});
+            continue;
+        }
+        Notification note;
+        note.app = "Calendar";
+        note.summary = entry.title;
+        note.body = when;
+        note.icon = notifications_->iconNamed("x-office-calendar");
+        if (!note.icon) note.icon = notifications_->iconNamed("office-calendar");
+        notifications_->post(std::move(note), 15000);
+    }
+}
+
 WeatherView App::weatherView() const {
     WeatherView view;
     const Settings& settings = Settings::get();
@@ -2530,6 +2761,13 @@ void App::onGlobalRemove(void* data, wl_registry*, std::uint32_t name) {
         if (app.prompt_ && app.prompt_->outputName() == output->name) app.prompt_.reset();
         std::erase_if(app.pickers_, [&](const auto& picker) { return picker->outputName() == output->name; });
         std::erase_if(app.pickFrames_, [&](const auto& frame) { return frame.first == output->name; });
+        // Drawing an area starts over from the dialog, which also brings the keyboard back.
+        if (std::ranges::any_of(app.shareAreas_, [&](const auto& area) { return area->outputName() == output->name; })) {
+            app.shareAreas_.clear();
+            if (app.share_ && app.share_->outputName() != output->name) app.share_->hide(false);
+        }
+        std::erase_if(app.shareFrames_, [&](const auto& frame) { return frame.first == output->name; });
+        if (app.share_ && app.share_->outputName() == output->name) app.endShare();
         if (app.ddc_) app.ddc_->look();
         if (app.menu_ && app.menu_->outputName() == output->name) app.menu_.reset();
         if (app.typing_ && app.typing_->outputName() == output->name) {

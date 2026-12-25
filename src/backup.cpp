@@ -42,6 +42,8 @@ std::string notificationsFile() {
     return stateDir() + "/notifications";
 }
 
+std::string calendarFile() { return environment("XDG_DATA_HOME", home() + "/.local/share") + "/newshell/calendar.ics"; }
+
 std::string readAll(const std::string& path) {
     std::ifstream in(path, std::ios::binary);
     return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
@@ -54,6 +56,8 @@ bool writeAtomic(const std::string& path, const std::string& text) {
     {
         std::ofstream out(temporary, std::ios::trunc | std::ios::binary);
         if (!out) return false;
+        // Calendars' addresses can be keys to them.
+        fs::permissions(temporary, fs::perms::owner_read | fs::perms::owner_write, error);
         out << text;
         if (!out) return false;
     }
@@ -141,8 +145,11 @@ Result save(const std::string& path) {
         if (bar != std::string::npos && bar + 1 < line.size()) wallpapers[line.substr(0, bar)] = line.substr(bar + 1);
     }
     json["wallpapers"] = wallpapers;
+    // The calendars: their addresses, and the events added to the shell's own one.
+    if (const Json calendars = parseFile(stateDir() + "/calendars.json"); calendars.contains("calendars")) json["calendars"] = calendars.at("calendars");
+    if (const std::string events = readAll(calendarFile()); !events.empty() && events.size() < (std::size_t{8} << 20)) json["events"] = events;
 
-    if (!writeAtomic(path, json.dump(1) + "\n")) {
+    if (!writeAtomic(path, json.dump(1, ' ', false, Json::error_handler_t::replace) + "\n")) {
         result.message = "Could not write " + path;
         return result;
     }
@@ -211,6 +218,13 @@ Result load(const std::string& path) {
         if (json.contains("dock") && json.at("dock").is_object() && json.at("dock").contains("pins"))
             writeAtomic(stateDir() + "/dock.json", Json{{"pins", stringList(json.at("dock").at("pins"), 100)}}.dump(1) + "\n");
     }
+
+    if (json.contains("calendars") && json.at("calendars").is_array()) {
+        Json out = parseFile(stateDir() + "/calendars.json");
+        out["calendars"] = json.at("calendars");
+        writeAtomic(stateDir() + "/calendars.json", out.dump(1, ' ', false, Json::error_handler_t::replace) + "\n");
+    }
+    if (json.contains("events") && json.at("events").is_string()) writeAtomic(calendarFile(), json.at("events").get<std::string>());
 
     if (json.contains("notifications") && json.at("notifications").is_object()) {
         const Json list = stringList(json.at("notifications").value("muted", Json::array()), 1000);

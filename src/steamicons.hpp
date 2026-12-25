@@ -1,8 +1,11 @@
 #pragma once
 
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
+
+struct Image;
 
 // The pictures of Steam's games. Steam writes shortcuts for them ("steam steam://rungameid/10") but does not always
 // install the icon the shortcut names; many then have only Steam's own.
@@ -23,6 +26,13 @@ SteamIconPlaces steamIconPlaces(const std::string& url);
 
 // An .ico holds several sizes: the largest, as a PNG or as an .ico with only that one. Anything else is unchanged.
 std::vector<unsigned char> largestOfIco(std::vector<unsigned char> bytes);
+
+// The largest picture of an .ico, read here: not every image library knows the older kind. Nothing when it is a PNG
+// inside, or damaged. Its id is not set.
+std::shared_ptr<Image> imageOfIco(const std::vector<unsigned char>& bytes);
+
+// How such a picture is looked for, in words.
+std::string steamIconSteps(const std::string& game);
 
 // The same for a given appinfo.vdf: the hash its icon file is named after, or "".
 std::string steamIconHash(const std::string& appinfo, const std::string& game);

@@ -42,6 +42,7 @@ Control Interaction::release() {
         if (released.kind == ControlKind::MonthToday) showMonth(0);
         if (released.kind == ControlKind::WeatherOpen) {
             forecastOpen_ = !forecastOpen_;
+            agendaOpen_ = false;
             forecastDay_ = -1;
         }
         if (released.kind == ControlKind::WeatherDay) {
@@ -50,6 +51,16 @@ Control Interaction::release() {
             forecastDay_ = day;
             daySlide_.jump(1.0f);
         }
+        if (released.kind == ControlKind::CalendarDay) {
+            agendaDay_ = std::atoll(released.id.c_str());
+            agendaOpen_ = true;
+            agendaScroll_ = 0;
+        }
+        if (released.kind == ControlKind::AgendaBack) agendaOpen_ = false;
+        // The first click asks, anything else takes the question back.
+        const bool asks = released.kind == ControlKind::AgendaRemove && agendaAsked_ != released.id;
+        agendaAsked_ = asks ? released.id : "";
+        if (asks) clicked = {};
         if (released.kind == ControlKind::WeatherBack) {
             if (forecastDay_ >= 0) {
                 forecastDay_ = -1;
@@ -90,7 +101,7 @@ void Interaction::leave() {
 bool Interaction::scroll(int steps) {
     const ControlKind over = hovered_.kind;
     const bool overCalendar =
-        over == ControlKind::Calendar || over == ControlKind::MonthPrevious ||
+        over == ControlKind::Calendar || over == ControlKind::CalendarDay || over == ControlKind::MonthPrevious ||
         over == ControlKind::MonthNext || over == ControlKind::MonthToday;
     if (popup_ != Popup::Clock || !overCalendar) return false;
     const int before = monthOffset_;
@@ -108,6 +119,9 @@ void Interaction::toggle(Popup popup) {
         forecastOpen_ = false;
         forecastDay_ = -1;
         forecast_.jump(0.0f);
+        agendaOpen_ = false;
+        agendaAsked_.clear();
+        agenda_.jump(0.0f);
     }
     devicesOpen_ = false;
     if (popup_ == Popup::Audio) appScroll_ = 0;
@@ -212,6 +226,12 @@ bool Interaction::scrollApps(int steps, int hidden) {
     const int before = appScroll_;
     appScroll_ = std::clamp(appScroll_ + steps, 0, std::max(0, hidden));
     return appScroll_ != before;
+}
+
+bool Interaction::scrollAgenda(int steps, int hidden) {
+    const int before = agendaScroll_;
+    agendaScroll_ = std::clamp(agendaScroll_ + steps, 0, std::max(0, hidden));
+    return agendaScroll_ != before;
 }
 
 bool Interaction::scrollDevices(int steps, int hidden) {
@@ -354,6 +374,7 @@ void Interaction::updateTargets() {
     }
     clockPopup_.setTarget(popup_ == Popup::Clock ? 1.0f : 0.0f);
     forecast_.setTarget(popup_ == Popup::Clock && forecastOpen_ ? 1.0f : 0.0f);
+    agenda_.setTarget(popup_ == Popup::Clock && agendaOpen_ ? 1.0f : 0.0f);
     daySlide_.setTarget(0.0f);
     mediaPopup_.setTarget(popup_ == Popup::Media ? 1.0f : 0.0f);
     audioPopup_.setTarget(popup_ == Popup::Audio ? 1.0f : 0.0f);
@@ -385,6 +406,7 @@ void Interaction::advance(float seconds) {
     workspaceHover_.step(seconds);
     monthSlide_.step(seconds);
     forecast_.step(seconds);
+    agenda_.step(seconds);
     daySlide_.step(seconds);
     visualizer_.step(seconds);
     mediaPresent_.step(seconds);
@@ -427,7 +449,7 @@ bool Interaction::moving() const {
                                }) ||
            active(windowPresent_) || active(windowTitle_) ||
            active(clockPopup_) || active(mediaPopup_) || active(playing_) || active(lyricGrow_) || active(workspaceHover_) ||
-           active(monthSlide_) || active(forecast_) || active(daySlide_) || active(visualizer_) || active(mediaPresent_) || active(lyrics_) ||
+           active(monthSlide_) || active(forecast_) || active(agenda_) || active(daySlide_) || active(visualizer_) || active(mediaPresent_) || active(lyrics_) ||
            active(lyricPosition_) || active(lyricScroll_) || active(audioPopup_) || active(powerPopup_) ||
            active(deviceList_) || active(appRows_) || active(hubOpen_) ||
            active(trayPopup_) ||

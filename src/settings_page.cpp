@@ -37,7 +37,7 @@ struct Group {
     std::vector<const char*> keys;
 };
 
-enum Page { Screens, Look, BarPage, LauncherPage, Alerts, Music, PowerPage, Night, Captures, OverviewPage };
+enum Page { Screens, Look, BarPage, LauncherPage, Alerts, Music, PowerPage, Night, Captures, OverviewPage, CalendarPage };
 
 // Every setting has its place here; one that was forgotten turns up at the end of the bar's page.
 const std::vector<Group>& groups() {
@@ -63,6 +63,8 @@ const std::vector<Group>& groups() {
         {Captures, "Screenshots", {"captureCopy", "captureSave", "captureDelay"}},
         {Captures, "Recording", {"captureRecorder", "captureAudioDesktop", "captureAudioMic"}},
         {Captures, "Colour picker", {"colorFormat"}},
+        {CalendarPage, "Events", {"@event", "eventReminder"}},
+        {CalendarPage, "Calendars", {"@calendars"}},
         {OverviewPage, "Window overview", {"overviewLive", "overviewThumbnails", "overviewMonitorOnly", "overviewCardWidth"}},
     };
     return list;
@@ -102,6 +104,14 @@ SettingsItem action(const std::string& key) {
         item.title = "Launcher pages";
         item.about = "Everything the launcher does when you type a colon";
         item.button = "Show";
+    } else if (key == "event") {
+        item.title = "Add an event";
+        item.about = "Written as you would say it: dentist tomorrow 14:30. It goes into the shell's own calendar";
+        item.button = "Write";
+    } else if (key == "calendars") {
+        item.title = "Calendars from elsewhere";
+        item.about = "Subscribe to one by its address (iCal, webcal), or show a file or folder of .ics files";
+        item.button = "Manage";
     } else if (key == "location") {
         item.title = "Find a place";
         item.about = "Search for your town instead of typing coordinates. Sunrise, sunset and the weather go by it";
@@ -219,7 +229,7 @@ const std::vector<SettingsPageInfo>& settingsPages() {
         {"Displays", "\U000F0379"},       {"Appearance", "\U000F03D8"},     {"Bar, dock and desktop", "\U000F1513"},
         {"Launcher", "\U000F0349"},       {"Notifications", "\U000F009A"},  {"Music and lyrics", "\U000F075A"},
         {"Power and games", "\U000F0425"}, {"Night and weather", "\U000F0594"}, {"Screenshots", "\U000F0100"},
-        {"Overview", "\U000F0570"},
+        {"Overview", "\U000F0570"},      {"Calendar", "\U000F00ED"},
     };
     return pages;
 }
