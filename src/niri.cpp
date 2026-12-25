@@ -293,12 +293,13 @@ bool Niri::handleEvents() {
             events_ = -1;
             workspaces_.clear();
             windows_.clear();
+            windowsChanged_ = true;
             return true;
         }
         pending_.append(buffer, static_cast<std::size_t>(n));
         std::size_t start = 0;
         for (std::size_t end; (end = pending_.find('\n', start)) != std::string::npos; start = end + 1)
-            changed |= apply(pending_.substr(start, end - start));
+            if (apply(pending_.substr(start, end - start))) changed = windowsChanged_ = true;
         pending_.erase(0, start);
         pollfd more{events_, POLLIN, 0};
         if (poll(&more, 1, 0) <= 0) break;

@@ -1,5 +1,8 @@
 #pragma once
 
+#include <string>
+#include <vector>
+
 // A surface that takes pointer input: the bar, and the control centre panel.
 // Positions are in the surface's logical pixels.
 class PointerTarget {
@@ -15,4 +18,10 @@ public:
     virtual void pointerLeft() = 0;
     virtual bool overClickable() const = 0;
     virtual bool hidesCursor() const { return false; }
+
+    // Files dragged over it. `internal` says they come from the shell's own desktop. True where they may be dropped.
+    virtual bool dragOver(float, float, bool /*internal*/) { return false; }
+    virtual void dragLeft() {}
+    // Dropped there: `move` when the files should leave where they were.
+    virtual void dropped(float, float, const std::vector<std::string>&, bool /*internal*/, bool /*move*/) {}
 };

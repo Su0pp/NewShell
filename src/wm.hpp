@@ -68,6 +68,8 @@ public:
         bool focused = false;
     };
     virtual std::vector<Screen> screens() const = 0;
+    // Where the mouse is among the monitors, when the compositor can be asked.
+    virtual std::optional<std::pair<int, int>> cursor() const { return std::nullopt; }
 
     // How each monitor is set up right now, those that are off included; empty when only the Wayland
     // protocol says (niri keeps that right by itself).
@@ -86,6 +88,9 @@ public:
     // Whether the compositor has read its config again since the last call.
     bool takeReloaded() { return std::exchange(reloaded_, false); }
 
+    // Whether windows came, went, moved or got the focus since the last call: whoever lists them asks again.
+    bool takeWindowsChanged() { return std::exchange(windowsChanged_, false); }
+
     // Moves a window to a workspace without following it. False if the compositor refused.
     virtual bool moveClient(const std::string& address, const std::string& selector) const = 0;
     // Asks a window to close.
@@ -99,4 +104,5 @@ public:
 
 protected:
     bool reloaded_ = false;
+    bool windowsChanged_ = true;
 };

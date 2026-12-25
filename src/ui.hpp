@@ -159,6 +159,13 @@ enum class ControlKind {
     SettingsAction,    // a button; the id says which
     DisplayTile,       // a monitor in the arrangement; the id is its name
     HubSettings,       // in the control centre: opens the window
+    // The dock. An app's id is its key; a window's card has the window's address.
+    DockLauncher,
+    DockItem,
+    DockCard,
+    DockClose,  // the cross on a card
+    DeskItem,   // something on the desktop; the id is its file name
+    MenuItem,   // an entry of a context menu; the id is its number
 };
 
 // Something the pointer can be over.
@@ -296,6 +303,7 @@ public:
     bool moving() const;
 
     const Control& hovered() const { return hovered_; }
+    bool pressed() const { return pressed_.kind != ControlKind::None; }
     // True while the progress bar is being dragged.
     bool scrubbing() const { return pressed_.kind == ControlKind::Seek; }
     // The slider being dragged, or a control of kind None.

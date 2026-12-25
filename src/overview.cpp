@@ -521,6 +521,7 @@ void Overview::typed(const KeyPress& press) {
             if (press.text == "m") toggleMonitorOnly();
             break;
         case KeyPress::Kind::Menu:
+        case KeyPress::Kind::Rename:
         case KeyPress::Kind::Other: break;
     }
     if (changedQuery) {

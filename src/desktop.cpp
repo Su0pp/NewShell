@@ -1,5 +1,7 @@
 #include "desktop.hpp"
 
+#include <gio/gdesktopappinfo.h>
+
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -117,6 +119,8 @@ Parsed parseEntry(const std::string& file, const std::string& id, const std::vec
         }
         else if (key == "Icon") app.icon = value;
         else if (key == "Exec") app.exec = value;
+        else if (key == "Categories") app.fileManager = (";" + value + ";").find(";FileManager;") != std::string::npos;
+        else if (key == "StartupWMClass") app.wmClass = value;
         else if (key == "Path") app.path = unescaped(value);
         else if (key == "Terminal") app.terminal = value == "true";
         else if (key == "NoDisplay") noDisplay = value == "true";
@@ -183,7 +187,16 @@ std::vector<DesktopApp> scanApplications() {
     return apps;
 }
 
-std::vector<std::string> execArguments(const DesktopApp& app) {
+std::optional<DesktopApp> readApplication(const std::string& file) {
+    struct stat info{};
+    if (stat(file.c_str(), &info) != 0 || !S_ISREG(info.st_mode) || static_cast<std::uintmax_t>(info.st_size) > maxEntrySize)
+        return std::nullopt;
+    Parsed parsed = parseEntry(file, fs::path(file).stem().string(), {});
+    if (!parsed.usable) return std::nullopt;
+    return std::move(parsed.app);
+}
+
+std::vector<std::string> execArguments(const DesktopApp& app, const std::string& file) {
     // First undo the quoting, as the specification says: quotes group, a backslash inside them
     // escapes one of  " ` $ \  and the argument ends at an unquoted space.
     std::vector<std::string> raw;
@@ -234,12 +247,20 @@ std::vector<std::string> execArguments(const DesktopApp& app) {
             if (code == '%') result += '%';
             else if (code == 'c') result += app.name;
             else if (code == 'k') {}  // the entry's own path: not known here
-            // %f %F %u %U %d %D %n %N %v %m: files and URLs; the launcher passes none
+            else if (!file.empty() && (code == 'f' || code == 'F')) result += file;
+            else if (!file.empty() && (code == 'u' || code == 'U')) {
+                gchar* uri = g_filename_to_uri(file.c_str(), nullptr, nullptr);
+                if (uri) result += uri;
+                g_free(uri);
+            }
+            // The rest is deprecated. Without a file nothing takes the place of one.
         }
         // An argument that was only a code ("%U") is gone altogether.
         if (result.empty() && argument.size() == 2 && argument[0] == '%') continue;
         out.push_back(result);
     }
+    const bool placed = std::ranges::any_of(std::string_view("fFuU"), [&](char code) { return line.find(std::string("%") + code) != std::string::npos; });
+    if (!file.empty() && !placed) out.push_back(file);
     return out;
 }
 
@@ -288,8 +309,18 @@ bool launchCommand(const std::vector<std::string>& arguments, const std::string&
     return got != static_cast<ssize_t>(sizeof error);
 }
 
-bool launchApplication(const DesktopApp& app) {
-    std::vector<std::string> arguments = execArguments(app);
+std::string usualFolderProgram() {
+    std::string id;
+    if (GAppInfo* usual = g_app_info_get_default_for_type("inode/directory", FALSE)) {
+        if (const char* name = g_app_info_get_id(usual)) id = name;
+        g_object_unref(usual);
+    }
+    if (id.ends_with(".desktop")) id.resize(id.size() - 8);
+    return id;
+}
+
+bool launchApplication(const DesktopApp& app, const std::string& file) {
+    std::vector<std::string> arguments = execArguments(app, file);
     if (arguments.empty()) return false;
     if (app.terminal) {
         // A terminal program needs a terminal around it.

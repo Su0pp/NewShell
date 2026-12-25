@@ -21,6 +21,7 @@ public:
     Catcher(const Catcher&) = delete;
     Catcher& operator=(const Catcher&) = delete;
 
+    int width() const { return width_; }
     const wl_surface* surface() const { return surface_; }
     // Listens to clicks everywhere but on the bar's strip: `width` by `height` logical pixels,
     // `margin` in from the monitor's sides and from its top or bottom edge; or to none.

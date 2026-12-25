@@ -46,6 +46,8 @@ const std::vector<Group>& groups() {
         {Look, "Wallpaper", {"@wallpaper", "wallpaperPauseBattery", "wallpaperDecode", "wallpaperGif"}},
         {BarPage, "Bar", {"showPassiveTrayItems", "volumeStep"}},
         {BarPage, "Control centre", {"hubSystem", "brightnessTogether", "driveMount"}},
+        {BarPage, "Dock", {"dock", "dockPreviews"}},
+        {BarPage, "Desktop", {"desktopIcons", "desktopIconSize"}},
         {LauncherPage, "Launcher", {"launcherScrollSpeed", "@shortcuts"}},
         {LauncherPage, "Clipboard history", {"clipboardMaxEntries", "clipboardMaxImages", "clipboardMaxLength"}},
         {LauncherPage, "Emoji", {"emojiType", "emojiSkinTone"}},
@@ -214,7 +216,7 @@ void displayItems(std::vector<SettingsItem>& items, const Displays* displays, co
 
 const std::vector<SettingsPageInfo>& settingsPages() {
     static const std::vector<SettingsPageInfo> pages = {
-        {"Displays", "\U000F0379"},       {"Appearance", "\U000F03D8"},     {"Bar and control centre", "\U000F1513"},
+        {"Displays", "\U000F0379"},       {"Appearance", "\U000F03D8"},     {"Bar, dock and desktop", "\U000F1513"},
         {"Launcher", "\U000F0349"},       {"Notifications", "\U000F009A"},  {"Music and lyrics", "\U000F075A"},
         {"Power and games", "\U000F0425"}, {"Night and weather", "\U000F0594"}, {"Screenshots", "\U000F0100"},
         {"Overview", "\U000F0570"},

@@ -258,6 +258,7 @@ void Switcher::typed(const KeyPress& press) {
         case KeyPress::Kind::PageUp:
         case KeyPress::Kind::PageDown:
         case KeyPress::Kind::Menu:
+        case KeyPress::Kind::Rename:
         case KeyPress::Kind::Shortcut:
         case KeyPress::Kind::Other: break;
     }

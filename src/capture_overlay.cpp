@@ -920,7 +920,7 @@ void CaptureOverlay::recentAction(const Control& clicked) {
             say(item.video ? "Only pictures can be copied" : "Copied");
             break;
         case ControlKind::CaptureRecentFolder:
-            launchCommand({"xdg-open", fs::path(item.path).parent_path().string()});
+            App::openFolder(fs::path(item.path).parent_path().string());
             close();
             break;
         case ControlKind::CaptureRecentDelete: {

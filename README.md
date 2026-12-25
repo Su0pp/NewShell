@@ -54,6 +54,19 @@ picker, a screenshot tool and a handful of small helpers.
 - A full `org.freedesktop.Notifications` server: toasts with actions, grouping by app, history,
   per-app mute, Do Not Disturb, critical notifications.
 
+**Dock**
+- Pinned apps and running ones on the edge opposite the bar. It shows on an empty workspace and hides when a window
+  opens; the screen's edge brings it out. It can also stay on screen, or show only at the edge.
+- A click starts an app, goes to its window, or to its next one. A middle click opens another window, the wheel goes
+  through them, a right click has the menu, and dragging reorders and pins.
+- Pointing at a running app shows its windows, live on Hyprland, with titles and app icons on niri.
+
+**Desktop**
+- The files of the desktop folder as icons, on every monitor, with small previews of pictures. Positions are remembered.
+- Drag to arrange, between monitors, into folders, and to and from other programs. Rubber band and keyboard selection,
+  rename (F2), copy and paste, trash (Delete).
+- A right click has a menu: new folder, paste, sorting, wallpaper and settings.
+
 **Launcher**
 - Apps from `.desktop` files, ranked by use, with favourites and hidden apps.
 - Calculator and unit converter, open windows, quick actions and web search.
@@ -116,7 +129,7 @@ On Arch Linux and its derivatives:
 
 ```sh
 sudo pacman -S --needed base-devel meson ninja wayland wayland-protocols libglvnd mesa libdrm \
-    pango cairo nlohmann-json systemd-libs curl gdk-pixbuf2 librsvg libpulse libxkbcommon pam
+    pango cairo nlohmann-json systemd-libs curl gdk-pixbuf2 glib2 librsvg libpulse libxkbcommon pam
 ```
 
 | Build dependency | Used for |
@@ -125,6 +138,7 @@ sudo pacman -S --needed base-devel meson ninja wayland wayland-protocols libglvn
 | EGL, GLES 2, wayland-egl, gbm, libdrm | drawing; window previews in GPU memory |
 | pango, cairo | text and icons |
 | gdk-pixbuf2, librsvg | pictures, covers and SVG icons |
+| glib2 (gio) | the desktop's files: their kinds, and the trash |
 | nlohmann-json | settings, IPC and state files |
 | libsystemd (sd-bus) | D-Bus: MPRIS, tray, notifications, BlueZ, NetworkManager, logind |
 | libpulse | volume (works on PipeWire through `pipewire-pulse`) |
@@ -144,7 +158,7 @@ Everything here is optional; a feature whose program is missing is hidden or say
 | `power-profiles-daemon` | power profiles in the battery popup |
 | `cava` | the visualizer |
 | `wl-clipboard` | clipboard history, copying results and screenshots |
-| `xdg-utils` | web search from the launcher |
+| `xdg-utils` | opening files, and web search from the launcher |
 | `wtype` | typing a picked emoji into the window (without it, the emoji is only copied) |
 | `brightnessctl` | the brightness slider on a laptop |
 | `ddcutil` | permission to set a monitor's brightness (see below) |
@@ -277,6 +291,21 @@ A monitor on a cable is set over DDC/CI, through `/dev/i2c-*`. NewShell speaks t
 may also have to be switched on in the monitor's own menu. The log lines that start with `brightness:` say what
 was found.
 
+### The dock and the desktop
+
+*Settings → Bar, dock and desktop* says when the dock shows, how large the desktop icons are, and switches them off. The dock starts out with the
+launcher's favourites; pin others from their right-click menu in the dock or in the launcher.
+
+The desktop is the folder `XDG_DESKTOP_DIR` names in `~/.config/user-dirs.dirs`, or `~/Desktop`. Another program that
+draws the desktop (or the wallpaper on the *bottom* layer) should not run beside it. Files dragged in from other programs are
+copied. A `.desktop` file starts its program only when it is marked as executable; *Allow launching* in its menu does that.
+
+Steam's shortcuts often carry Steam's own icon. The game's is then taken from Steam's files, or fetched once from Steam's
+server by the number of the game. An icon you chose in the shortcut stays.
+
+Folders open in the file manager that is the default for them (`xdg-mime default kansio.desktop inode/directory`). Without
+one, or when the default is not a file manager, the installed one started most from the launcher is used.
+
 ### Monitors
 
 The *Displays* page of the settings window needs `wlr-output-management`, which Hyprland, niri and sway have. A
@@ -360,12 +389,14 @@ live in `src/theme.hpp` and `src/config.hpp`.
 | `~/.local/state/newshell/settings.json` | settings that differ from the defaults |
 | `~/.local/state/newshell/displays.json` | the monitor setups you kept |
 | `~/.local/state/newshell/launcher.json` | favourites, hidden apps, usage and calculator history |
+| `~/.local/state/newshell/dock.json` | the apps pinned to the dock |
+| `~/.local/state/newshell/desktop.json` | where the icons on the desktop lie |
 | `~/.local/state/newshell/clipboard.json`, `clipboard-images/` | clipboard history (readable only by you) |
 | `~/.local/state/newshell/notifications` | muted apps and Do Not Disturb |
 | `~/.local/state/newshell/wallpapers` | the wallpaper of each monitor |
 | `~/.local/state/newshell/weather.json`, `place.json` | the last forecast and the location's name |
 | `~/.local/share/newshell/backups/` | backups |
-| `~/.cache/newshell/` | thumbnails, posters, logs |
+| `~/.cache/newshell/` | thumbnails, posters, icons of games, logs |
 | `~/Pictures/Wallpapers`, `~/Pictures/Screenshots`, `~/Videos/Recordings` | wallpapers, screenshots and recordings |
 
 ### Environment variables
@@ -414,6 +445,7 @@ Coming from **shell-new**, the old name: its folders are moved to the `newshell`
 | `src/links.*`, `src/drives.*`, `src/ddc.*`, `src/picker.*` | cables and VPNs, USB drives, monitor brightness, the colour picker |
 | `src/polkit.*`, `src/prompt.*`, `src/idle.*` | password prompts, and what happens when nobody is there |
 | `src/bar.*`, `src/panel.*`, `src/launcher.*`, `src/lock.*`, `src/overview.*`, `src/switcher.*` | the shell's surfaces |
+| `src/layer.*`, `src/dock.*`, `src/desk*.*`, `src/menu.*` | the dock, the desktop and their menus |
 | `src/scene.*`, `src/renderer.*`, `src/text.*`, `src/egl.*` | layout, OpenGL drawing and text |
 | `src/spring.*`, `src/ui.*`, `src/theme.hpp` | motion and the visual theme |
 | `src/wm.*`, `src/hyprland.*`, `src/niri.*` | compositor IPC |

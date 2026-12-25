@@ -9,8 +9,11 @@
 #include <algorithm>
 #include <cerrno>
 #include <cstdio>
+#include <filesystem>
 #include <stdexcept>
 #include <system_error>
+
+#include "steamicons.hpp"
 
 namespace {
 
@@ -63,22 +66,39 @@ Bytes download(const std::string& url, const std::atomic<bool>& abort) {
     return code == CURLE_OK ? std::move(result.bytes) : Bytes{};
 }
 
-Bytes readFile(const std::string& url) {
-    gchar* path = g_filename_from_uri(url.c_str(), nullptr, nullptr);
-    if (!path) return {};
+Bytes readPath(const std::string& path) {
     Bytes bytes;
     // Only ordinary files: never a pipe or device that could block or never end.
     struct stat info{};
-    if (stat(path, &info) == 0 && S_ISREG(info.st_mode) &&
+    if (stat(path.c_str(), &info) == 0 && S_ISREG(info.st_mode) &&
         static_cast<std::size_t>(info.st_size) <= maxBytes) {
-        if (std::FILE* file = std::fopen(path, "rb")) {
+        if (std::FILE* file = std::fopen(path.c_str(), "rb")) {
             bytes.resize(static_cast<std::size_t>(info.st_size));
             bytes.resize(std::fread(bytes.data(), 1, bytes.size(), file));
             std::fclose(file);
         }
     }
+    return bytes;
+}
+
+Bytes readFile(const std::string& url) {
+    gchar* path = g_filename_from_uri(url.c_str(), nullptr, nullptr);
+    if (!path) return {};
+    Bytes bytes = readPath(path);
     g_free(path);
     return bytes;
+}
+
+// Written beside and moved into place, so that half a file is never read.
+void keepFile(const std::string& path, const Bytes& bytes) {
+    std::error_code error;
+    std::filesystem::create_directories(std::filesystem::path(path).parent_path(), error);
+    const std::string temporary = path + ".tmp";
+    std::FILE* file = std::fopen(temporary.c_str(), "wb");
+    if (!file) return;
+    const bool written = std::fwrite(bytes.data(), 1, bytes.size(), file) == bytes.size();
+    if (std::fclose(file) == 0 && written) std::filesystem::rename(temporary, path, error);
+    else std::filesystem::remove(temporary, error);
 }
 
 Bytes readDataUrl(const std::string& url) {
@@ -275,12 +295,30 @@ std::shared_ptr<const Image> ArtLoader::load(const std::string& requested) {
     if (url.starts_with("whole:")) {
         whole = 640;
         url.erase(0, 6);
+    } else if (url.starts_with("bigicon:")) {  // the same, larger
+        whole = 320;
+        url.erase(0, 8);
+        if (const std::size_t mark = url.find('#'); mark != std::string::npos) url.resize(mark);
+    } else if (url.starts_with("icon:")) {  // a file on the desktop
+        whole = 160;
+        url.erase(0, 5);
+        if (const std::size_t mark = url.find('#'); mark != std::string::npos) url.resize(mark);  // "#" and what tells versions apart
     } else if (url.starts_with("thumb:")) {
         whole = 96;
         url.erase(0, 6);
     }
     Bytes bytes;
-    if (url.starts_with("http://") || url.starts_with("https://")) {
+    if (url.starts_with("steamicon:")) {
+        whole = 256;
+        const SteamIconPlaces places = steamIconPlaces(url);
+        for (const std::string& file : places.files)
+            if (bytes.empty()) bytes = readPath(file);
+        for (std::size_t i = 0; i < places.addresses.size() && bytes.empty(); ++i) {
+            bytes = download(places.addresses[i], abort_);
+            if (!bytes.empty()) keepFile(places.keep, bytes);
+        }
+        bytes = largestOfIco(std::move(bytes));
+    } else if (url.starts_with("http://") || url.starts_with("https://")) {
         bytes = download(url, abort_);
     } else if (url.starts_with("file://")) {
         bytes = readFile(url);

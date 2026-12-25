@@ -15,6 +15,7 @@
 #include "desktop.hpp"
 #include "hyprland.hpp"
 #include "keys.hpp"
+#include "resting.hpp"
 #include "protocols.hpp"
 #include "scene.hpp"
 #include "spring.hpp"
@@ -205,6 +206,15 @@ private:
     Interaction ui_;
     Scene scene_;
     std::optional<Point> pointer_;
+    // Whether its place is known, and whether it points at what is there: a mouse that has only rested since the
+    // launcher opened does not, and typing puts it aside too.
+    bool placed_ = false, aimed_ = false;
+    RestingMouse resting_{app_, outputName_, static_cast<int>(launcherPanelWidth + 2 * launcherMargin),
+                          static_cast<int>(launcherPanelHeight + 2 * launcherMargin)};
+    std::optional<Point> rest_;  // where it was last, by the compositor's own account
+    std::chrono::steady_clock::time_point asked_{};
+    Control aim() const;
+    std::chrono::steady_clock::time_point opened_ = std::chrono::steady_clock::now();
     Spring slide_{theme::springSpatial};
     Spring scroll_{theme::springSpatial};
 

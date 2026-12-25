@@ -2,9 +2,11 @@
 
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include <xkbcommon/xkbcommon.h>
 
@@ -29,6 +31,16 @@ public:
     std::string clipboardText();
     // The data device manager, once the globals are known.
     void attachClipboard(wl_data_device_manager* manager);
+    // The files on the clipboard (copied in a file manager), if any.
+    std::vector<std::string> clipboardFiles();
+    bool clipboardHasFiles() const;
+
+    // Drags files away from a surface, from within its button press: to the shell's own desktop, or to any
+    // other program. `icon` is the picture at the pointer. `done` is called when it is over.
+    bool startDrag(wl_surface* origin, wl_surface* icon, std::vector<std::string> files, std::function<void()> done);
+    // Ctrl or Shift is held, as far as the keyboard has told.
+    bool ctrlHeld() const;
+    bool shiftHeld() const;
     // Caps Lock is on.
     bool capsLock() const;
     wl_seat* seat() const { return seat_; }
@@ -92,7 +104,26 @@ private:
     struct Offer {
         bool utf8 = false;
         bool plain = false;
+        bool files = false;          // text/uri-list
+        std::uint32_t action = 0;    // what the compositor settled on, for a drag
     };
+    std::string receive(wl_data_offer* offer, const char* type, std::size_t limit, int milliseconds);
+    void dragMoved(float x, float y);
+    void dragOver();  // the offer over us goes
+
+    wl_data_device_manager* dataManager_ = nullptr;
+    std::uint32_t pressSerial_ = 0;
+    // What is dragged over one of our surfaces.
+    wl_data_offer* dragOffer_ = nullptr;
+    wl_surface* dragSurface_ = nullptr;  // only compared
+    std::uint32_t dragSerial_ = 0;
+    float dragX_ = 0, dragY_ = 0;
+    std::optional<bool> dragTaken_;
+    // What is dragged away from here.
+    wl_data_source* dragSource_ = nullptr;
+    std::vector<std::string> dragFiles_;
+    std::function<void()> dragDone_;
+    void endDrag();
     wl_data_device* dataDevice_ = nullptr;
     std::map<wl_data_offer*, Offer> offers_;
     wl_data_offer* selection_ = nullptr;

@@ -13,12 +13,33 @@
 
 #include <xkbcommon/xkbcommon-keysyms.h>
 
+#include <glib.h>
+
 #include "app.hpp"
+#include "deskfiles.hpp"
 
 namespace {
 
 // How far fingers travel on a touchpad for one step.
 constexpr float smoothStep = 40;
+
+// The local files of a text/uri-list.
+std::vector<std::string> filesIn(const std::string& list) {
+    std::vector<std::string> files;
+    for (std::size_t start = 0; start < list.size();) {
+        std::size_t end = list.find('\n', start);
+        if (end == std::string::npos) end = list.size();
+        std::string line = list.substr(start, end - start);
+        start = end + 1;
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+        if (line.empty() || line[0] == '#') continue;
+        if (gchar* path = g_filename_from_uri(line.c_str(), nullptr, nullptr)) {
+            files.emplace_back(path);
+            g_free(path);
+        }
+    }
+    return files;
+}
 
 }  // namespace
 
@@ -33,6 +54,7 @@ Input::Input(App& app, wl_seat* seat) : app_(app), seat_(seat) {
 Input::~Input() {
     releasePointer();
     releaseKeyboard();
+    if (dragSource_) wl_data_source_destroy(dragSource_);
     for (auto& [offer, info] : offers_) wl_data_offer_destroy(offer);
     if (dataDevice_) wl_data_device_destroy(dataDevice_);
     if (xkbState_) xkb_state_unref(xkbState_);
@@ -206,6 +228,7 @@ std::optional<KeyPress> Input::translate(std::uint32_t keycode) const {
             return press;
         case XKB_KEY_Page_Up: press.kind = KeyPress::Kind::PageUp; return press;
         case XKB_KEY_Page_Down: press.kind = KeyPress::Kind::PageDown; return press;
+        case XKB_KEY_F2: press.kind = KeyPress::Kind::Rename; return press;
         case XKB_KEY_Menu: press.kind = KeyPress::Kind::Menu; return press;
         case XKB_KEY_Return:
         case XKB_KEY_KP_Enter: press.kind = KeyPress::Kind::Enter; return press;
@@ -303,13 +326,47 @@ void Input::attachClipboard(wl_data_device_manager* manager) {
     if (!manager || dataDevice_) return;
     static const wl_data_device_listener listener = {
         .data_offer = onDataOffer,
-        .enter = [](void*, wl_data_device*, std::uint32_t, wl_surface*, wl_fixed_t, wl_fixed_t,
-                    wl_data_offer*) {},
-        .leave = [](void*, wl_data_device*) {},
-        .motion = [](void*, wl_data_device*, std::uint32_t, wl_fixed_t, wl_fixed_t) {},
-        .drop = [](void*, wl_data_device*) {},
+        .enter =
+            [](void* data, wl_data_device*, std::uint32_t serial, wl_surface* surface, wl_fixed_t x, wl_fixed_t y,
+               wl_data_offer* offer) {
+                auto& self = *static_cast<Input*>(data);
+                self.dragOver();
+                self.dragOffer_ = offer;
+                self.dragSurface_ = surface;
+                self.dragSerial_ = serial;
+                self.dragMoved(static_cast<float>(wl_fixed_to_double(x)), static_cast<float>(wl_fixed_to_double(y)));
+            },
+        .leave = [](void* data, wl_data_device*) { static_cast<Input*>(data)->dragOver(); },
+        .motion =
+            [](void* data, wl_data_device*, std::uint32_t, wl_fixed_t x, wl_fixed_t y) {
+                static_cast<Input*>(data)->dragMoved(static_cast<float>(wl_fixed_to_double(x)),
+                                                     static_cast<float>(wl_fixed_to_double(y)));
+            },
+        .drop =
+            [](void* data, wl_data_device*) {
+                auto& self = *static_cast<Input*>(data);
+                PointerTarget* target = self.dragSurface_ ? self.app_.targetFor(self.dragSurface_) : nullptr;
+                const auto info = self.offers_.find(self.dragOffer_);
+                if (!target || !self.dragTaken_.value_or(false) || info == self.offers_.end()) {
+                    self.dragOver();
+                    return;
+                }
+                // Its own files need no round trip (and could not make one: both ends are here).
+                const bool internal = self.dragSource_ != nullptr;
+                const std::vector<std::string> files =
+                    internal ? self.dragFiles_ : filesIn(self.receive(self.dragOffer_, "text/uri-list", 1024 * 1024, 1000));
+                const std::uint32_t action = info->second.action;
+                if (action != 0) wl_data_offer_finish(self.dragOffer_);
+                target->dragLeft();
+                if (!files.empty())
+                    target->dropped(self.dragX_, self.dragY_, files, internal,
+                                    internal || action == WL_DATA_DEVICE_MANAGER_DND_ACTION_MOVE);
+                self.dragSurface_ = nullptr;
+                self.dragOver();
+            },
         .selection = onSelection,
     };
+    dataManager_ = manager;
     dataDevice_ = wl_data_device_manager_get_data_device(manager, seat_);
     wl_data_device_add_listener(dataDevice_, &listener, this);
 }
@@ -324,9 +381,10 @@ void Input::onDataOffer(void* data, wl_data_device*, wl_data_offer* offer) {
                 Offer& info = self.offers_[o];
                 if (type == "text/plain;charset=utf-8") info.utf8 = true;
                 if (type == "text/plain") info.plain = true;
+                if (type == "text/uri-list") info.files = true;
             },
         .source_actions = [](void*, wl_data_offer*, std::uint32_t) {},
-        .action = [](void*, wl_data_offer*, std::uint32_t) {},
+        .action = [](void* d, wl_data_offer* o, std::uint32_t action) { static_cast<Input*>(d)->offers_[o].action = action; },
     };
     input.offers_[offer];
     wl_data_offer_add_listener(offer, &listener, &input);
@@ -336,7 +394,7 @@ void Input::onSelection(void* data, wl_data_device*, wl_data_offer* offer) {
     auto& input = *static_cast<Input*>(data);
     // Offers that are not the selection are of no use.
     for (auto it = input.offers_.begin(); it != input.offers_.end();) {
-        if (it->first != offer) {
+        if (it->first != offer && it->first != input.dragOffer_) {
             wl_data_offer_destroy(it->first);
             it = input.offers_.erase(it);
         } else {
@@ -349,22 +407,35 @@ void Input::onSelection(void* data, wl_data_device*, wl_data_offer* offer) {
 std::string Input::clipboardText() {
     const auto found = selection_ ? offers_.find(selection_) : offers_.end();
     if (found == offers_.end() || (!found->second.utf8 && !found->second.plain)) return {};
+    // A password, not a document.
+    return receive(selection_, found->second.utf8 ? "text/plain;charset=utf-8" : "text/plain", 1024, 500);
+}
+
+bool Input::clipboardHasFiles() const {
+    const auto found = selection_ ? offers_.find(selection_) : offers_.end();
+    return found != offers_.end() && found->second.files;
+}
+
+std::vector<std::string> Input::clipboardFiles() {
+    if (!clipboardHasFiles()) return {};
+    return filesIn(receive(selection_, "text/uri-list", 1024 * 1024, 1000));
+}
+
+std::string Input::receive(wl_data_offer* offer, const char* type, std::size_t limit, int milliseconds) {
     int fds[2];
     if (pipe2(fds, O_CLOEXEC) < 0) return {};
-    wl_data_offer_receive(selection_,
-                          found->second.utf8 ? "text/plain;charset=utf-8" : "text/plain", fds[1]);
+    wl_data_offer_receive(offer, type, fds[1]);
     close(fds[1]);
     wl_display_flush(app_.display());
     std::string text;
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
-    constexpr std::size_t limit = 1024;  // a password, not a document
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(milliseconds);
     for (;;) {
         const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(
             deadline - std::chrono::steady_clock::now());
         if (left.count() <= 0) break;
         pollfd waiting{fds[0], POLLIN, 0};
         if (poll(&waiting, 1, static_cast<int>(left.count())) <= 0) break;
-        char buffer[256];
+        char buffer[4096];
         const ssize_t got = read(fds[0], buffer, sizeof buffer);
         if (got <= 0) break;
         text.append(buffer, static_cast<std::size_t>(got));
@@ -373,6 +444,90 @@ std::string Input::clipboardText() {
     close(fds[0]);
     text.resize(std::min(text.size(), limit));
     return text;
+}
+
+// ---- Files dragged ----------------------------------------------------------
+
+bool Input::ctrlHeld() const {
+    return xkbState_ && xkb_state_mod_name_is_active(xkbState_, XKB_MOD_NAME_CTRL, XKB_STATE_MODS_EFFECTIVE) > 0;
+}
+
+bool Input::shiftHeld() const {
+    return xkbState_ && xkb_state_mod_name_is_active(xkbState_, XKB_MOD_NAME_SHIFT, XKB_STATE_MODS_EFFECTIVE) > 0;
+}
+
+void Input::dragMoved(float x, float y) {
+    dragX_ = x;
+    dragY_ = y;
+    const auto info = offers_.find(dragOffer_);
+    if (!dragOffer_ || info == offers_.end()) return;
+    PointerTarget* target = dragSurface_ ? app_.targetFor(dragSurface_) : nullptr;
+    const bool internal = dragSource_ != nullptr;
+    const bool taken = target && info->second.files && target->dragOver(x, y, internal);
+    if (dragTaken_ == taken) return;
+    dragTaken_ = taken;
+    wl_data_offer_accept(dragOffer_, dragSerial_, taken ? "text/uri-list" : nullptr);
+    const std::uint32_t copy = WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY, move = WL_DATA_DEVICE_MANAGER_DND_ACTION_MOVE;
+    // Files from elsewhere are copied unless the other side insists: nothing disappears by a slip of the hand.
+    wl_data_offer_set_actions(dragOffer_, taken ? copy | move : 0, taken ? (internal ? move : copy) : 0);
+}
+
+void Input::dragOver() {
+    if (dragSurface_)
+        if (PointerTarget* target = app_.targetFor(dragSurface_)) target->dragLeft();
+    dragSurface_ = nullptr;
+    dragTaken_.reset();
+    if (dragOffer_ && dragOffer_ != selection_) {
+        offers_.erase(dragOffer_);
+        wl_data_offer_destroy(dragOffer_);
+    }
+    dragOffer_ = nullptr;
+}
+
+void Input::endDrag() {
+    if (dragSource_) wl_data_source_destroy(dragSource_);
+    dragSource_ = nullptr;
+    dragFiles_.clear();
+    const auto done = std::move(dragDone_);
+    dragDone_ = nullptr;
+    if (done) done();
+}
+
+bool Input::startDrag(wl_surface* origin, wl_surface* icon, std::vector<std::string> files, std::function<void()> done) {
+    if (!dataDevice_ || !dataManager_ || dragSource_ || files.empty() ||
+        wl_data_device_manager_get_version(dataManager_) < WL_DATA_SOURCE_SET_ACTIONS_SINCE_VERSION)
+        return false;
+    static const wl_data_source_listener listener = {
+        .target = [](void*, wl_data_source*, const char*) {},
+        .send =
+            [](void* data, wl_data_source*, const char* mime, std::int32_t fd) {
+                const auto& self = *static_cast<Input*>(data);
+                std::string text;
+                const bool list = std::string_view(mime) == "text/uri-list";
+                for (const std::string& file : self.dragFiles_)
+                    text += list ? fileUri(file) + "\r\n" : (text.empty() ? "" : "\n") + file;
+                std::size_t sent = 0;
+                while (sent < text.size()) {
+                    const ssize_t n = write(fd, text.data() + sent, text.size() - sent);
+                    if (n < 0 && errno == EINTR) continue;
+                    if (n <= 0) break;
+                    sent += static_cast<std::size_t>(n);
+                }
+                close(fd);
+            },
+        .cancelled = [](void* data, wl_data_source*) { static_cast<Input*>(data)->endDrag(); },
+        .dnd_drop_performed = [](void*, wl_data_source*) {},
+        .dnd_finished = [](void* data, wl_data_source*) { static_cast<Input*>(data)->endDrag(); },
+        .action = [](void*, wl_data_source*, std::uint32_t) {},
+    };
+    dragFiles_ = std::move(files);
+    dragDone_ = std::move(done);
+    dragSource_ = wl_data_device_manager_create_data_source(dataManager_);
+    wl_data_source_add_listener(dragSource_, &listener, this);
+    for (const char* type : {"text/uri-list", "text/plain;charset=utf-8", "text/plain"}) wl_data_source_offer(dragSource_, type);
+    wl_data_source_set_actions(dragSource_, WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY | WL_DATA_DEVICE_MANAGER_DND_ACTION_MOVE);
+    wl_data_device_start_drag(dataDevice_, dragSource_, origin, icon, pressSerial_);
+    return true;
 }
 
 void Input::onKey(void* data, wl_keyboard*, std::uint32_t, std::uint32_t, std::uint32_t key,
@@ -411,12 +566,13 @@ void Input::onMotion(void* data, wl_pointer*, std::uint32_t, wl_fixed_t x, wl_fi
     }
 }
 
-void Input::onButton(void* data, wl_pointer*, std::uint32_t, std::uint32_t, std::uint32_t button,
+void Input::onButton(void* data, wl_pointer*, std::uint32_t serial, std::uint32_t, std::uint32_t button,
                      std::uint32_t state) {
     auto& input = *static_cast<Input*>(data);
     PointerTarget* bar = input.focusedTarget();
     if (!bar) return;
     const bool pressed = state == WL_POINTER_BUTTON_STATE_PRESSED;
+    if (pressed) input.pressSerial_ = serial;
     if (button == BTN_LEFT) bar->pointerButton(pressed);
     if (button == BTN_RIGHT && pressed) bar->pointerSecondary();
     if (button == BTN_MIDDLE && pressed) bar->pointerMiddle();

@@ -1,5 +1,5 @@
 project('NewShell', ['cpp', 'c'],
-  version: '0.53.2',
+  version: '0.54.2',
   license: 'GPL-3.0-or-later',
   license_files: ['LICENSE'],
   meson_version: '>=1.1',
@@ -16,6 +16,7 @@ json = dependency('nlohmann_json')
 systemd = dependency('libsystemd')  # for sd-bus
 curl = dependency('libcurl', version: '>=7.85')
 pixbuf = dependency('gdk-pixbuf-2.0')
+gio = dependency('gio-unix-2.0')  # the desktop's files: their kinds, and the trash
 threads = dependency('threads')
 gbm = dependency('gbm')  # GPU buffers for window pictures
 drm = dependency('libdrm')  # finding the render node of the compositor's GPU
@@ -72,9 +73,10 @@ executable('NewShell',
    'src/media.cpp', 'src/art.cpp', 'src/calendar.cpp', 'src/cava.cpp', 'src/clipboard.cpp', 'src/words.cpp', 'src/weather.cpp', 'src/emoji.cpp', 'src/wm.cpp', 'src/niri.cpp', 'src/settings.cpp', 'src/audio.cpp',
    'src/icons.cpp', 'src/tray.cpp', 'src/bluetooth.cpp', 'src/wifi.cpp',
   'src/lyrics.cpp', 'src/system.cpp', 'src/power.cpp', 'src/sysmon.cpp', 'src/animated.cpp', 'src/backup.cpp', 'src/palette.cpp', 'src/panel.cpp', 'src/notifications.cpp', 'src/toast.cpp', 'src/songcard.cpp', 'src/wallpapers.cpp', 'src/switcher.cpp',
-   'src/auth.cpp', 'src/calc.cpp', 'src/desktop.cpp', 'src/launcher.cpp', 'src/backdrop.cpp', 'src/logind.cpp', 'src/polkit.cpp', 'src/prompt.cpp', 'src/idle.cpp', 'src/links.cpp', 'src/drives.cpp', 'src/ddc.cpp', 'src/colour.cpp', 'src/picker.cpp', 'src/lock.cpp', 'src/catcher.cpp', 'src/osd.cpp', 'src/watch.cpp', 'src/sun.cpp', 'src/capture.cpp', 'src/dmabuf.cpp', 'src/capture_overlay.cpp', 'src/recorder.cpp', 'src/overview.cpp', 'src/gamehold.cpp', 'src/displays.cpp', 'src/settings_window.cpp', 'src/settings_page.cpp'],
+   'src/auth.cpp', 'src/calc.cpp', 'src/desktop.cpp', 'src/launcher.cpp', 'src/backdrop.cpp', 'src/logind.cpp', 'src/polkit.cpp', 'src/prompt.cpp', 'src/idle.cpp', 'src/links.cpp', 'src/drives.cpp', 'src/ddc.cpp', 'src/colour.cpp', 'src/picker.cpp', 'src/lock.cpp', 'src/catcher.cpp', 'src/osd.cpp', 'src/watch.cpp', 'src/sun.cpp', 'src/capture.cpp', 'src/dmabuf.cpp', 'src/capture_overlay.cpp', 'src/recorder.cpp', 'src/overview.cpp', 'src/gamehold.cpp', 'src/displays.cpp', 'src/settings_window.cpp', 'src/settings_page.cpp',
+   'src/steamicons.cpp', 'src/resting.cpp', 'src/layer.cpp', 'src/menu.cpp', 'src/dock.cpp', 'src/deskfiles.cpp', 'src/desk.cpp'],
   protocol_sources,
-  dependencies: [wayland_client, wayland_egl, egl, gles, pangocairo, json, systemd, curl, pixbuf,
+  dependencies: [wayland_client, wayland_egl, egl, gles, pangocairo, json, systemd, curl, pixbuf, gio,
                  threads, pulse, xkbcommon, pam_dep, gbm, drm],
   install: true)
 

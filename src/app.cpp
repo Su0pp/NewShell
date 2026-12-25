@@ -1,4 +1,5 @@
 #include "app.hpp"
+#include "steamicons.hpp"
 
 #include <cctype>
 #include <cstdlib>
@@ -39,6 +40,8 @@ constexpr auto syncInterval = 5s;
 }  // namespace
 
 Output::~Output() {
+    dock.reset();
+    desk.reset();
     catcher.reset();
     bar.reset();  // the surface must go before its monitor
     if (!handle) return;
@@ -90,6 +93,7 @@ void App::reloadState() {
     }
     if (wallpapers_) wallpapers_->reloadState();
     if (launcher_) launcher_->reloadPrefs();
+    if (dockModel_) dockModel_->reload();
     redrawAll();
 }
 
@@ -239,7 +243,11 @@ void App::cleanup() {
     toasts_.reset();
     osd_.reset();
     song_.reset();
+    menu_.reset();
+    typing_.reset();
     outputs_.clear();  // bars use EGL, so they go first
+    dockModel_.reset();
+    deskFolder_.reset();
     notifications_.reset();
     bluetooth_.reset();
     wifi_.reset();
@@ -288,6 +296,12 @@ PointerTarget* App::targetFor(const wl_surface* surface) const {
         if (PointerTarget* target = lock_->targetFor(surface)) return target;
     }
     if (prompt_ && prompt_->surface() == surface) return prompt_.get();
+    if (menu_ && menu_->surface() == surface) return menu_.get();
+    if (typing_ && typing_->surface() == surface) return typing_.get();
+    for (const auto& output : outputs_) {
+        if (output->dock && output->dock->surface() == surface) return output->dock.get();
+        if (output->desk && output->desk->surface() == surface) return output->desk.get();
+    }
     for (const auto& picker : pickers_)
         if (picker->surface() == surface) return picker.get();
     for (const auto& output : outputs_)
@@ -406,6 +420,7 @@ void App::waitForEvents() {
         {idle_ ? idle_->fd() : -1, idle_ ? idle_->events() : short{0}, 0},
         {gameHold_.fd(), POLLIN, 0},  // seen by updateGameMode()
         {displays_ ? displays_->fd() : -1, POLLIN, 0},
+        {deskFolder_ ? deskFolder_->fd() : -1, POLLIN, 0},
     };
 
     // Without a deadline the process sleeps until something happens.
@@ -460,7 +475,7 @@ void App::waitForEvents() {
         if (wait >= 0) glideWait = glideWait < 0 ? wait : std::min(glideWait, wait);
     }
     for (const int wait :
-         {cava_.timeout(), audio_->timeout(), trayWait, bluetoothWait, notificationWait, songWait, wifiWait, repeatWait, lyricsWait, glideWait, clipboardWait, blinkWait, osdWait, ledWait, sunWait, powerWait, systemWait, themeWait, trimWait, overviewWait, weatherWait, polkitWait, idleWait, linksWait, drivesWait, brightnessWait(), gameHold_.timeout(), displays_ ? displays_->timeout() : -1, configAt_ ? 50 : -1, settingsWindow_ ? settingsWindow_->blinkWait() : -1}) {
+         {cava_.timeout(), audio_->timeout(), trayWait, bluetoothWait, notificationWait, songWait, wifiWait, repeatWait, lyricsWait, glideWait, clipboardWait, blinkWait, osdWait, ledWait, sunWait, powerWait, systemWait, themeWait, trimWait, overviewWait, weatherWait, polkitWait, idleWait, linksWait, drivesWait, brightnessWait(), gameHold_.timeout(), desktopWait(), displays_ ? displays_->timeout() : -1, configAt_ ? 50 : -1, settingsWindow_ ? settingsWindow_->blinkWait() : -1}) {
         if (wait >= 0) timeout = timeout < 0 ? wait : std::min(timeout, wait);
     }
     if (progressMoving()) {
@@ -505,7 +520,11 @@ void App::waitForEvents() {
     }
     if (fds[2].revents & (POLLIN | POLLERR | POLLHUP)) changed |= wm_->handleEvents();
     if (fds[3].revents & POLLIN) {
-        changed |= art_->collect();
+        if (art_->collect()) {
+            changed = true;
+            deskChanged();  // small pictures of files, and icons of games
+            if (dockModel_) dockModel_->changed();
+        }
         if (capture_) capture_->picturesChanged();
     }
     if (fds[6].revents & POLLIN) {
@@ -619,6 +638,8 @@ void App::waitForEvents() {
     }
     if (launcher_) launcher_->blinkTick();
     tickSettings();
+    if (fds[33].revents & POLLIN && deskFolder_ && deskFolder_->process()) deskChanged();
+    tickDesktop();
     if (nextTick_ && std::chrono::steady_clock::now() >= *nextTick_) tickProgress();
     // A panel that has finished sliding out goes now, outside its own drawing.
     if (panel_ && panel_->finished()) {
@@ -638,7 +659,11 @@ void App::waitForEvents() {
         windowCapture_->tick();
         std::vector<WindowCapture::Result> pictures = windowCapture_->take();
         if (overview_ && !pictures.empty()) overview_->capturesArrived(std::move(pictures));
-        if (!overview_ && !backdropCapture_) windowCapture_->trim();  // the GPU memory goes back
+        else if (!pictures.empty())
+            for (auto& output : outputs_)
+                if (output->dock) output->dock->capturesArrived(pictures);
+        const bool previews = std::ranges::any_of(outputs_, [](const auto& output) { return output->dock && output->dock->previewing(); });
+        if (!overview_ && !backdropCapture_ && !previews) windowCapture_->trim();  // the GPU memory goes back
     }
     tickCapture();
     if (backdropCapture_ && (backdropCapture_->finished() || std::chrono::steady_clock::now() >= backdropDeadline_))
@@ -657,7 +682,7 @@ void App::waitForEvents() {
     if (song_ && song_->finished()) song_.reset();
     // When the last popup is gone, what it used (pictures, text, lists) is given back to the system a moment later:
     // the allocator keeps freed memory otherwise, and the shell would stay as big as its busiest moment.
-    const bool popups = panel_ || switcher_ || launcher_ || overview_ || capture_ || windowCapture_ || backdropCapture_;
+    const bool popups = panel_ || switcher_ || launcher_ || overview_ || capture_ || (windowCapture_ && !windowCapture_->idle()) || backdropCapture_;
     if (popups) {
         popupsWere_ = true;
         trimAt_.reset();
@@ -1233,7 +1258,7 @@ void App::checkDrives() {
             }
             case Drives::Event::Kind::Left: withdraw(); break;
             case Drives::Event::Kind::Open:
-                launchCommand({"xdg-open", event.detail});
+                openFolder(event.detail);
                 if (panel_) panel_->close();
                 break;
             case Drives::Event::Kind::Ejected:
@@ -1418,10 +1443,7 @@ void App::openOverview(bool cycle) {
     }
     if (!chosen) return;
     clearForFullScreen();
-    if (!windowCapture_ && windowExports_ && shm_) {
-        windowCapture_ = std::make_unique<WindowCapture>(shm_, shmFormats_, windowExports_);
-        windowCapture_->useDmaBuf(dmabuf_.get());
-    }
+    captureWindows();
     if (screencopy_ && shm_) {
         // The desktop is copied first, while nothing of the overview is on it; the overview
         // opens when the copy is there (or after half a second without it).
@@ -1786,6 +1808,47 @@ int App::captureWait() const {
     return wait;
 }
 
+void App::closeLauncher() {
+    if (launcher_) launcher_->close();
+}
+
+std::shared_ptr<const Image> App::steamIcon(const std::string& game, bool& settled) {
+    // The one Steam installed, the one it knows (here or on its server), and what else it has of the game.
+    if (std::shared_ptr<const Image> icon = bigIcon("steam_icon_" + game)) return icon;
+    if (const std::string url = steamIconUrl(game); !url.empty()) {
+        if (std::shared_ptr<const Image> icon = art_->get(url)) return icon;
+        settled = !art_->loading(url);
+    }
+    return bigAppIcon("steam_app_" + game);
+}
+
+std::shared_ptr<const Image> App::entryIcon(const DesktopApp& entry, bool& settled) {
+    settled = true;
+    std::shared_ptr<const Image> icon;
+    const std::string game = steamGameIn(entry.exec);
+    // An icon someone picked for it stays.
+    if (!game.empty() && (entry.icon.empty() || entry.icon == "steam" || entry.icon == "steam_icon_" + game)) icon = steamIcon(game, settled);
+    if (!icon) icon = bigIcon(entry.icon);
+    if (!icon && !entry.id.empty()) icon = bigAppIcon(entry.id);
+    return icon;
+}
+
+void App::openFolder(const std::string& path) {
+    // The system's choice if that is a file manager, else the one started most from here.
+    const std::string usual = usualFolderProgram();
+    const LauncherPrefs prefs;
+    std::optional<DesktopApp> chosen;
+    for (DesktopApp& app : scanApplications()) {
+        if (!app.fileManager) continue;
+        if (app.id == usual) {
+            chosen = std::move(app);
+            break;
+        }
+        if (!chosen || prefs.frecency(app.id) > prefs.frecency(chosen->id)) chosen = std::move(app);
+    }
+    if (!chosen || !launchApplication(*chosen, path)) launchCommand({"xdg-open", path});
+}
+
 void App::openLauncher(const std::string& requested, const std::string& query) {
     std::string name = requested;
     if (name.empty() && wm_) name = wm_->focusedMonitor();
@@ -1847,6 +1910,9 @@ void App::lock() {
     if (notifications_) notifications_->hideAllToasts();
     toasts_.reset();
     song_.reset();
+    menu_.reset();
+    deskState_.renaming.clear();
+    typing_.reset();
     prompt_.reset();  // a question that waits is asked again after unlocking
     pickers_.clear();
     pickFrames_.clear();
@@ -1911,6 +1977,14 @@ void App::dismissPopups() {
         closePicker();
         return;
     }
+    if (menu_ && menu_->isOpen()) {
+        menu_->close();
+        return;
+    }
+    if (typing_) {
+        if (Desk* desk = deskOn(typing_->outputName())) desk->escape();
+        return;
+    }
     if (settingsWindow_ && settingsKeyboard_) {
         settingsWindow_->dismiss();
         return;
@@ -1923,6 +1997,7 @@ void App::dismissPopups() {
     for (auto& output : outputs_) {
         if (output->bar) output->bar->dismiss();
     }
+    if (Desk* desk = deskOn(deskKeyboard_)) desk->escape();
 }
 
 void App::openSettings(bool toggle) {
@@ -1957,6 +2032,14 @@ void App::settingChanged(const std::string& key) {
 }
 
 void App::keyboardMoved(const wl_surface* surface) {
+    std::string desktop;
+    for (const auto& output : outputs_)
+        if (output->desk && surface && output->desk->surface() == surface) desktop = output->name;
+    if (desktop != deskKeyboard_) {
+        Desk* before = deskOn(deskKeyboard_);
+        deskKeyboard_ = desktop;
+        if (before) before->keyboard(false);
+    }
     const bool here = settingsWindow_ && surface && settingsWindow_->surface() == surface;
     if (here == settingsKeyboard_) return;
     settingsKeyboard_ = here;
@@ -2011,6 +2094,14 @@ void App::typed(const KeyPress& press) {
             }
         return;
     }
+    if (menu_ && menu_->isOpen()) {
+        menu_->typed(press);
+        return;
+    }
+    if (typing_) {
+        if (Desk* desk = deskOn(typing_->outputName())) desk->typed(press);
+        return;
+    }
     if (settingsWindow_ && settingsKeyboard_) {
         settingsWindow_->typed(press);
         return;
@@ -2031,7 +2122,170 @@ void App::typed(const KeyPress& press) {
         capture_->typed(press);
         return;
     }
-    if (panel_) panel_->typed(press);
+    if (panel_) {
+        panel_->typed(press);
+        return;
+    }
+    if (Desk* desk = deskOn(deskKeyboard_)) desk->typed(press);
+}
+
+// ---- The dock, the desktop and their menu ---------------------------------------------
+
+bool App::captureWindows() {
+    if (!windowCapture_ && windowExports_ && shm_) {
+        windowCapture_ = std::make_unique<WindowCapture>(shm_, shmFormats_, windowExports_);
+        windowCapture_->useDmaBuf(dmabuf_.get());
+    }
+    return windowCapture_ != nullptr;
+}
+
+void App::dockChanged() {
+    for (auto& output : outputs_)
+        if (output->dock) output->dock->changed();
+}
+
+int App::monitorWidth(const std::string& monitor) const {
+    for (const auto& output : outputs_)
+        if (output->name == monitor && output->catcher) return output->catcher->width();  // it covers all of it
+    return 0;
+}
+
+Desk* App::deskOn(const std::string& monitor) const {
+    if (monitor.empty()) return nullptr;
+    for (const auto& output : outputs_)
+        if (output->name == monitor) return output->desk.get();
+    return nullptr;
+}
+
+// Laid out and drawn at the end of the round: this is asked for from within drawing too.
+void App::deskChanged() { deskDirty_ = true; }
+
+void App::deskPressed() {
+    dismissBars();
+    if (panel_) panel_->close();
+}
+
+float App::workTop() const {
+    if (!atBottom_) return static_cast<float>(theme::barHeight + theme::barMargin);
+    return Settings::get().dock() == static_cast<int>(DockMode::Always) ? static_cast<float>(Dock::depth) : 0.0f;
+}
+
+void App::arrangeDesk() {
+    if (!deskFolder_) return;
+    std::vector<DeskFolder::Grid> grids;
+    for (const auto& output : outputs_) {
+        if (!output->desk) continue;
+        const auto grid = output->desk->grid();
+        if (!grid) return;  // it will say soon; until then nothing jumps about
+        grids.push_back(*grid);
+    }
+    deskFolder_->arrange(grids);
+}
+
+void App::say(const std::string& glyph, const std::string& title, const std::string& text) {
+    OsdEvent event;
+    event.glyph = glyph;
+    event.title = title;
+    event.subtitle = text;
+    showOsd(event);
+}
+
+void App::openMenu(const std::string& monitor, float x, float y, bool fromBottom, std::vector<MenuEntry> entries) {
+    if (lock_ || entries.empty()) return;
+    for (const auto& output : outputs_) {
+        if (output->name != monitor) continue;
+        // Asked for from within that surface's own events: made once those are over.
+        defer([this, monitor, x, y, fromBottom, entries = std::move(entries)] {
+            for (const auto& found : outputs_)
+                if (found->name == monitor) menu_ = std::make_unique<ContextMenu>(*this, found->handle, monitor, x, y, fromBottom, entries);
+        });
+        return;
+    }
+}
+
+int App::desktopWait() const {
+    if (deskDirty_) return 0;
+    int wait = dockModel_ ? dockModel_->timeout() : -1;
+    for (const auto& output : outputs_) {
+        const int soon = output->dock ? output->dock->timeout() : -1;
+        if (soon >= 0) wait = wait < 0 ? soon : std::min(wait, soon);
+    }
+    return wait;
+}
+
+// Docks and desktops come and go with the settings and the monitors.
+void App::tickDesktop() {
+    const auto mode = static_cast<DockMode>(Settings::get().dock());
+    const bool icons = Settings::get().desktopIcons();
+    const bool windowsChanged = wm_ && wm_->takeWindowsChanged();
+    if (const int size = Settings::get().desktopIconSize(); std::exchange(deskIconSize_, size) != size) {
+        // Made again, large enough.
+        bigIcons_.reset();
+        bigAppIcons_.reset();
+        if (deskFolder_) deskFolder_->forgetIcons();
+        deskChanged();
+    }
+    if (mode != DockMode::Off && !dockModel_) {
+        dockModel_ = std::make_unique<DockModel>(*this);
+        dockModel_->refresh();
+    }
+    if (icons && !deskFolder_) deskFolder_ = std::make_unique<DeskFolder>();
+    bool other = false;
+    for (auto& output : outputs_) {
+        // A monitor says its name after it is there; places on the desktop go by it.
+        if (output->name == "output" && wl_output_get_version(output->handle) >= WL_OUTPUT_NAME_SINCE_VERSION) continue;
+        if (output->dock && (output->dock->gone() || output->dock->mode() != mode)) {
+            output->dock.reset();
+            if (dockModel_) dockModel_->changed();
+        }
+        if (mode != DockMode::Off && !output->dock)
+            output->dock = std::make_unique<Dock>(*this, output->handle, output->name, mode);
+        if (output->desk && (!icons || output->desk->gone())) {
+            output->desk.reset();
+            other = true;
+        }
+        if (icons && !output->desk) {
+            output->desk = std::make_unique<Desk>(*this, output->handle, output->name);
+            other = true;
+        }
+        const float room = mode == DockMode::WhenEmpty ? static_cast<float>(Dock::depth) : 0.0f;
+        if (output->desk) output->desk->setInset(atBottom_ ? room : 0, atBottom_ ? 0 : room);
+    }
+    if (other) deskChanged();
+    if (mode == DockMode::Off) dockModel_.reset();
+    if (!icons && deskFolder_) {
+        deskFolder_.reset();
+        deskState_ = {};
+    }
+    if (dockModel_) {
+        if (windowsChanged) dockModel_->changed();
+        if (dockModel_->tick()) dockChanged();
+        for (auto& output : outputs_)
+            if (output->dock) output->dock->tick();
+    }
+    if (menu_ && menu_->finished()) menu_.reset();
+    // Only once it is gone the pointer comes back to the dock below.
+    if (!menu_ && deferred_.empty())
+        for (auto& output : outputs_)
+            if (output->dock) output->dock->menuClosed();
+    if (deskFolder_ && !deskState_.renameSoon.empty()) {
+        const DeskFile* file = deskFolder_->find(deskState_.renameSoon);
+        Desk* desk = file ? deskOn(file->monitor) : nullptr;
+        if (desk) desk->startRename(std::exchange(deskState_.renameSoon, {}));
+    }
+    if (const DeskFile* file = deskFolder_ ? deskFolder_->find(deskState_.renaming) : nullptr; !file || lock_) {
+        // Done, or the file went away while its name was typed.
+        deskState_.renaming.clear();
+        typing_.reset();
+    } else if (!typing_) {
+        for (const auto& output : outputs_)
+            if (output->name == file->monitor) typing_ = std::make_unique<KeyHold>(*this, output->handle, output->name);
+    }
+    if (std::exchange(deskDirty_, false)) {
+        arrangeDesk();
+        for (auto& output : outputs_)
+            if (output->desk) output->desk->requestRedraw();
+    }
 }
 
 void App::redrawEverything() {
@@ -2043,6 +2297,9 @@ void App::redrawEverything() {
     if (prompt_) prompt_->requestRedraw();
     if (osd_) osd_->requestRedraw();
     if (toasts_) toasts_->requestRedraw();
+    if (menu_) menu_->requestRedraw();
+    dockChanged();
+    deskChanged();
 }
 
 void App::syncTheme(bool instant) {
@@ -2274,6 +2531,12 @@ void App::onGlobalRemove(void* data, wl_registry*, std::uint32_t name) {
         std::erase_if(app.pickers_, [&](const auto& picker) { return picker->outputName() == output->name; });
         std::erase_if(app.pickFrames_, [&](const auto& frame) { return frame.first == output->name; });
         if (app.ddc_) app.ddc_->look();
+        if (app.menu_ && app.menu_->outputName() == output->name) app.menu_.reset();
+        if (app.typing_ && app.typing_->outputName() == output->name) {
+            app.deskState_.renaming.clear();
+            app.typing_.reset();
+        }
+        if (app.deskKeyboard_ == output->name) app.deskKeyboard_.clear();
         if (app.panel_ && app.panel_->outputName() == output->name) app.panel_.reset();
         if (app.switcher_ && app.switcher_->outputName() == output->name) app.switcher_.reset();
         if (app.overview_ && app.overview_->outputName() == output->name) app.overview_.reset();

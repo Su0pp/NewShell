@@ -172,7 +172,9 @@ bool Hyprland::handleEvents() {
             while ((end = pending_.find('\n')) != std::string::npos) {
                 const std::string_view event = std::string_view(pending_).substr(0, end);
                 if (event.starts_with("configreloaded")) reloaded_ = true;
-                change = std::max(change, classify(event));
+                const Change now = classify(event);
+                if (now != Change::None) windowsChanged_ = true;
+                change = std::max(change, now);
                 pending_.erase(0, end + 1);
             }
         } else if (size < 0 && errno == EINTR) {
@@ -191,6 +193,7 @@ bool Hyprland::handleEvents() {
         try {
             openEvents();
             change = Change::Everything;
+            windowsChanged_ = true;
             std::fprintf(stderr, "reconnected to Hyprland events\n");
         } catch (const std::exception& error) {
             std::fprintf(stderr, "lost Hyprland events: %s\n", error.what());
@@ -471,6 +474,12 @@ void Hyprland::reloadConfig() const {
     } catch (const std::exception& error) {
         std::fprintf(stderr, "displays: could not have the config read: %s\n", error.what());
     }
+}
+
+std::optional<std::pair<int, int>> Hyprland::cursor() const {
+    const Json at = Json::parse(request("j/cursorpos"), nullptr, false);
+    if (!at.is_object() || !at.contains("x") || !at.contains("y") || !at.at("x").is_number() || !at.at("y").is_number()) return std::nullopt;
+    return std::pair{static_cast<int>(at.at("x").get<double>()), static_cast<int>(at.at("y").get<double>())};
 }
 
 std::vector<WindowManager::Screen> Hyprland::screens() const {

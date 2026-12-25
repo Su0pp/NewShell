@@ -18,6 +18,10 @@
 #include "egl.hpp"
 #include "gamehold.hpp"
 #include "displays.hpp"
+#include "desk.hpp"
+#include "deskfiles.hpp"
+#include "dock.hpp"
+#include "menu.hpp"
 #include "settings_window.hpp"
 #include "config.hpp"
 #include "hyprland.hpp"
@@ -71,6 +75,8 @@ struct Output {
     std::uint32_t globalName = 0;  // registry id, used when it is unplugged
     std::string name = "output";   // e.g. "DP-1"
     std::unique_ptr<Bar> bar;
+    std::unique_ptr<Dock> dock;
+    std::unique_ptr<Desk> desk;
     std::unique_ptr<Catcher> catcher;  // takes a click anywhere while a bar popup is open
 
     Output() = default;
@@ -146,6 +152,44 @@ public:
         if (!icons_) icons_ = std::make_unique<Icons>(std::string(config::iconTheme));
         return *icons_;
     }
+    // Larger ones, for the dock and the desktop: by theme name, and by an app's window class.
+    std::shared_ptr<const Image> bigIcon(const std::string& name) {
+        if (!bigIcons_) bigIcons_ = std::make_unique<Icons>(std::string(config::iconTheme), Settings::get().desktopIconSize() > 64 ? 256 : 128);
+        return name.empty() ? nullptr : bigIcons_->named(name);
+    }
+    std::shared_ptr<const Image> bigAppIcon(const std::string& appId, int pid = 0) {
+        if (appId == SettingsWindow::appId) return bigIcon("preferences-system");
+        if (!bigAppIcons_) bigAppIcons_ = std::make_unique<AppIcons>(std::string(config::iconTheme), Settings::get().desktopIconSize() > 64 ? 256 : 128);
+        return bigAppIcons_->forApp(appId, pid);
+    }
+    // An application's icon, large. A Steam game gets its own even when its entry has only Steam's; `settled` is false
+    // while that is still being fetched, and this one stands in for it.
+    std::shared_ptr<const Image> entryIcon(const DesktopApp& entry, bool& settled);
+    std::shared_ptr<const Image> steamIcon(const std::string& game, bool& settled);
+    // The launcher is there, open or on its way out.
+    bool launcherAround() const { return launcher_ != nullptr; }
+    void closeLauncher();
+    // Shows a folder in the file manager.
+    static void openFolder(const std::string& path);
+    // What the docks show. There while a dock is.
+    DockModel& dock() { return *dockModel_; }
+    bool hasDock() const { return dockModel_ != nullptr; }
+    void dockChanged();
+    int monitorWidth(const std::string& monitor) const;  // in logical pixels; 0 before it is known
+    // Pictures of windows can be taken (this gets ready for it).
+    bool captureWindows();
+    bool overviewOpen() const { return overview_ != nullptr; }
+    // The desktop: its files, what is chosen there, and the part of it on a monitor (nullptr without one).
+    DeskFolder& deskFolder() { return *deskFolder_; }
+    DeskState& desk() { return deskState_; }
+    Desk* deskOn(const std::string& monitor) const;
+    void deskChanged();
+    void deskPressed();  // a click there closes the bar's popups
+    float workTop() const;  // where the desktop begins, below the bar
+    // A menu on a monitor; see ContextMenu.
+    void openMenu(const std::string& monitor, float x, float y, bool fromBottom, std::vector<MenuEntry> entries);
+    // A card in the on-screen display.
+    void say(const std::string& glyph, const std::string& title, const std::string& text);
     Wallpapers& wallpapers() { return *wallpapers_; }
     // The lock screen: locks the session (does nothing when it is locked already).
     void lock();
@@ -286,6 +330,11 @@ private:
     std::chrono::steady_clock::time_point fadeStart_{};
     void showSong();
     void tickSettings();
+    void tickDesktop();
+    int desktopWait() const;
+    void arrangeDesk();
+    bool deskDirty_ = false;
+    int deskIconSize_ = 0;  // the size the icons there were made for
     // Starts the overview once its backdrop is ready (or has taken too long).
     void finishOverview();
     void finishCaptureFreeze();
@@ -479,6 +528,14 @@ private:
     std::chrono::steady_clock::time_point nightStarted_{};
     std::chrono::steady_clock::time_point nightRetryAt_{};
     bool dnd_ = false;
+    std::unique_ptr<Icons> bigIcons_;
+    std::unique_ptr<AppIcons> bigAppIcons_;
+    std::unique_ptr<DockModel> dockModel_;
+    std::unique_ptr<DeskFolder> deskFolder_;
+    DeskState deskState_;
+    std::string deskKeyboard_;  // the monitor whose desktop has the keyboard
+    std::unique_ptr<KeyHold> typing_;    // while a file on the desktop is renamed
+    std::unique_ptr<ContextMenu> menu_;  // while one is open or leaving
     std::unique_ptr<AppIcons> appIcons_;  // made when the first window needs one
     std::optional<std::chrono::steady_clock::time_point> nextTick_;
     std::chrono::steady_clock::time_point lastSync_;

@@ -51,7 +51,7 @@ Osd::Osd(App& app, wl_output* output, std::string outputName)
     zwlr_layer_surface_v1_set_anchor(layerSurface_, ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM);
     zwlr_layer_surface_v1_set_size(layerSurface_, static_cast<std::uint32_t>(osdSurfaceWidth),
                                    static_cast<std::uint32_t>(osdSurfaceHeight));
-    const int gap = app_.atBottom() ? barClearance + 14 : 64;
+    const int gap = app_.atBottom() ? barClearance + 14 : Settings::get().dock() != 0 ? 88 : 64;
     zwlr_layer_surface_v1_set_margin(layerSurface_, 0, 0, gap, 0);
     zwlr_layer_surface_v1_set_exclusive_zone(layerSurface_, -1);
     zwlr_layer_surface_v1_set_keyboard_interactivity(

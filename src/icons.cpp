@@ -18,8 +18,21 @@ namespace {
 
 namespace fs = std::filesystem;
 
-constexpr int iconSize = 64;    // decoded size: 4x the size on screen
-constexpr int lookupSize = 32;  // the theme size asked for: 2x scale
+int iconSize = 64;    // decoded size: 4x the size on screen
+int lookupSize = 32;  // the theme size asked for: 2x scale
+
+// The dock and the desktop want larger ones: these sizes hold while one of theirs is made.
+struct Sized {
+    explicit Sized(int size) : icon(iconSize), look(lookupSize) {
+        iconSize = size;
+        lookupSize = size / 2;
+    }
+    ~Sized() {
+        iconSize = icon;
+        lookupSize = look;
+    }
+    int icon, look;
+};
 constexpr int largestSent = 1024;
 constexpr std::size_t maxBytes = 4 * 1024 * 1024;
 constexpr const char* extensions[] = {".svg", ".png", ".xpm"};
@@ -208,7 +221,7 @@ std::string findBelow(const std::string& folder, const std::string& name) {
 
 }  // namespace
 
-Icons::Icons(std::string theme) : theme_(theme.empty() ? gtkTheme() : std::move(theme)) {
+Icons::Icons(std::string theme, int size) : theme_(theme.empty() ? gtkTheme() : std::move(theme)), size_(size) {
     const std::string home = environment("HOME", "");
     bases_.push_back(environment("XDG_DATA_HOME", home + "/.local/share") + "/icons");
     bases_.push_back(home + "/.icons");
@@ -230,6 +243,7 @@ Icons::Icons(std::string theme) : theme_(theme.empty() ? gtkTheme() : std::move(
 }
 
 std::shared_ptr<Image> Icons::named(const std::string& name, const std::string& extra) {
+    const Sized sized(size_);
     if (name.empty() || name.size() > 4096) return nullptr;
     std::string wanted = name;
     if (wanted.starts_with("file://")) wanted.erase(0, 7);
@@ -854,6 +868,7 @@ std::shared_ptr<const Image> AppIcons::steamGame(const std::string& id, std::str
 
 std::shared_ptr<const Image> AppIcons::forApp(const std::string& appId, int pid, std::string* note) {
     if (appId.empty() || appId.size() > 200) return nullptr;
+    const Sized sized(size_);
     const std::string key = lower(appId);
     const auto now = std::chrono::steady_clock::now();
     if (!note) {

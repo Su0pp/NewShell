@@ -15,7 +15,8 @@
 class Icons {
 public:
     // The theme is searched first; empty takes the one GTK is set to.
-    explicit Icons(std::string theme = "");
+    // `size` is the largest size they are made in, in pixels.
+    explicit Icons(std::string theme = "", int size = 64);
 
     // An icon by theme name or absolute path. `extra` is a program's own icon
     // folder, searched first. Names ending in "-symbolic" take the bar's text
@@ -43,6 +44,7 @@ private:
     std::string findIn(const Theme& theme, const std::string& name) const;
 
     std::string theme_;
+    int size_;
     std::vector<std::string> bases_;  // folders that contain themes
     std::map<std::string, Theme> themes_;
     std::map<std::string, std::string> found_;  // name to path, "" = nowhere
@@ -52,7 +54,7 @@ private:
 // or app id) through the desktop entries installed on the system.
 class AppIcons {
 public:
-    explicit AppIcons(std::string theme = "") : icons_(std::move(theme)) {}
+    explicit AppIcons(std::string theme = "", int size = 64) : icons_(std::move(theme), size), size_(size) {}
 
     // nullptr when the app has no icon we can find.
     // `pid` (0 when unknown) lets a Steam game be found by the game's id, which Steam puts in
@@ -68,6 +70,7 @@ private:
     std::shared_ptr<const Image> byProcess(int pid, std::string* note = nullptr);
 
     Icons icons_;
+    int size_;
     std::map<std::string, std::string> iconOf_;  // lowercase id to icon name
     std::map<std::string, std::string> looseIconOf_;  // by an entry's Name and program: a weaker match
     std::map<std::string, std::shared_ptr<const Image>> found_;

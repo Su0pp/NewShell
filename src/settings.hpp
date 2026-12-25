@@ -86,6 +86,11 @@ public:
     int captureRecorder() const { return static_cast<int>(value("captureRecorder")); }
     bool captureAudioDesktop() const { return value("captureAudioDesktop") != 0; }
     bool captureAudioMic() const { return value("captureAudioMic") != 0; }
+    // 0 off, 1 always shown, 2 while the workspace is empty, 3 only at the screen's edge (see DockMode).
+    int dock() const { return std::getenv("NEWSHELL_NO_DESKTOP") ? 0 : static_cast<int>(value("dock")); }
+    bool dockPreviews() const { return value("dockPreviews") != 0; }
+    int desktopIconSize() const { return static_cast<int>(value("desktopIconSize")); }  // pixels
+    bool desktopIcons() const { return value("desktopIcons") != 0 && !std::getenv("NEWSHELL_NO_DESKTOP"); }
     bool songCard() const { return value("songCard") != 0; }
     bool overviewLive() const { return value("overviewLive") != 0; }
     bool overviewMonitorOnly() const { return value("overviewMonitorOnly") != 0; }

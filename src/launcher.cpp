@@ -19,6 +19,7 @@
 #include <stdexcept>
 
 #include "app.hpp"
+#include "steamicons.hpp"
 #include "backup.hpp"
 #include "emoji.hpp"
 #include "colour.hpp"
@@ -1094,9 +1095,11 @@ std::shared_ptr<const Image> Launcher::iconOf(int app) {
     if (const auto found = icons_.find(app); found != icons_.end()) return found->second;
     const DesktopApp& entry = apps_[static_cast<std::size_t>(app)];
     std::shared_ptr<const Image> icon;
-    if (!entry.icon.empty()) icon = app_.icons().named(entry.icon);
+    bool settled = true;
+    if (!steamGameIn(entry.exec).empty()) icon = app_.entryIcon(entry, settled);
+    if (!icon && !entry.icon.empty()) icon = app_.icons().named(entry.icon);
     if (!icon) icon = app_.appIcon(entry.id);
-    icons_[app] = icon;
+    if (settled) icons_[app] = icon;
     return icon;
 }
 
@@ -1343,6 +1346,11 @@ void Launcher::launch(int index) {
 
 void Launcher::typed(const KeyPress& press) {
     if (!open_) return;
+    // The keys choose now: only one row is lit.
+    if (std::exchange(aimed_, false)) {
+        ui_.hover({});
+        requestRedraw();
+    }
     caret_ = std::min(caret_, query_.size());
     anchor_ = std::min(anchor_, query_.size());
     typedAt_ = std::chrono::steady_clock::now();  // the cursor shows solid while typing
@@ -1477,6 +1485,7 @@ void Launcher::typed(const KeyPress& press) {
         case KeyPress::Kind::Home: moveTo(0, press.shift); break;
         case KeyPress::Kind::End: moveTo(query_.size(), press.shift); break;
         case KeyPress::Kind::Shortcut:
+        case KeyPress::Kind::Rename:
         case KeyPress::Kind::Other: break;
     }
     requestRedraw();
@@ -1521,6 +1530,7 @@ void Launcher::menuAct(const std::string& id) {
     if (id == "favorite") prefs_.toggleFavorite(appId);
     else if (id == "hide") prefs_.setHidden(appId, true);
     else if (id == "unhide") prefs_.setHidden(appId, false);
+    else if (id == "dock" && app_.hasDock()) app_.dock().setPinned(appId, !app_.dock().pinned(appId));
     const int keep = selected_;
     rebuild();
     selected_ = std::clamp(keep, 0, std::max(0, static_cast<int>(rows_.size()) - 1));
@@ -1644,10 +1654,36 @@ bool Launcher::outsidePanel() const {
     });
 }
 
+// What the mouse points at. Never a row other than the chosen one: only one is lit, whatever moved under the mouse.
+Control Launcher::aim() const {
+    if (!pointer_) return {};
+    const Control under = scene_.controlAt(pointer_->x, pointer_->y);
+    if (under.kind == ControlKind::LauncherRow && std::atoi(under.id.c_str()) != selected_) return {};
+    return under;
+}
+
 bool Launcher::pointerMoved(float x, float y) {
-    const bool moved = !pointer_ || pointer_->x != x || pointer_->y != y;
+    bool moved = !pointer_ || pointer_->x != x || pointer_->y != y;
+    const auto now = std::chrono::steady_clock::now();
+    std::optional<std::pair<float, float>> real;
+    if (resting_.settling()) {
+        // A mouse can tell its place a thousand times a second: asking that often would be too much.
+        if (rest_ && now - asked_ < 4ms) return false;
+        asked_ = now;
+        real = resting_.ask();
+    }
+    if (real) {
+        std::tie(x, y) = *real;
+        moved = rest_ && (rest_->x != x || rest_->y != y);
+        rest_ = Point{x, y};
+        placed_ = true;
+    } else if (pointer_ ? moved : now - opened_ > 700ms) {
+        placed_ = true;
+    }
     pointer_ = Point{x, y};
-    const Control control = scene_.controlAt(x, y);
+    if (placed_ && moved) aimed_ = true;
+    if (!aimed_) return false;
+    Control control = scene_.controlAt(x, y);
     // Moving the mouse selects; scrolling under a still mouse does not.
     if (moved && control.kind == ControlKind::LauncherRow && menuRow_ < 0) {
         const int row = std::atoi(control.id.c_str());
@@ -1656,6 +1692,7 @@ bool Launcher::pointerMoved(float x, float y) {
             requestRedraw();
         }
     }
+    control = aim();
     if (control == ui_.hovered()) return false;
     ui_.hover(control);
     requestRedraw();
@@ -1664,6 +1701,7 @@ bool Launcher::pointerMoved(float x, float y) {
 
 void Launcher::pointerLeft() {
     pointer_.reset();
+    aimed_ = false;
     ui_.leave();
     requestRedraw();
 }
@@ -1671,9 +1709,18 @@ void Launcher::pointerLeft() {
 void Launcher::pointerButton(bool pressed) {
     if (!open_) return;
     if (pressed) {
-        if (outsidePanel()) {
+        if (const auto real = resting_.ask()) {
+            pointer_ = rest_ = Point{real->first, real->second};
+            placed_ = true;
+        }
+        // Where a mouse that has not moved is, is not known: its click is meant for what opened the launcher.
+        if (!placed_ || outsidePanel()) {
             close();
             return;
+        }
+        if (pointer_) {
+            aimed_ = true;
+            ui_.hover(scene_.controlAt(pointer_->x, pointer_->y));
         }
         // A click anywhere but on the menu closes the menu.
         const Control under = pointer_ ? scene_.controlAt(pointer_->x, pointer_->y) : Control{};
@@ -1694,7 +1741,7 @@ void Launcher::pointerButton(bool pressed) {
 }
 
 void Launcher::pointerSecondary() {
-    if (!open_ || !pointer_) return;
+    if (!open_ || !pointer_ || !placed_) return;
     const Control under = scene_.controlAt(pointer_->x, pointer_->y);
     if (under.kind != ControlKind::LauncherRow) {
         closeMenu();
@@ -1830,6 +1877,10 @@ LauncherState Launcher::gather() {
         } else {
             state.menu.push_back({"favorite", favorite ? "Remove from favorites" : "Add to favorites", favorite ? glyphStarOutline : "\U000F04CE"});
             state.menu.push_back({"hide", "Hide", glyphEyeOff});
+            if (app_.hasDock()) {
+                const bool pinned = app_.dock().pinned(apps_[static_cast<std::size_t>(rows_[static_cast<std::size_t>(menuRow_)].app)].id);
+                state.menu.push_back({"dock", pinned ? "Unpin from dock" : "Pin to dock", pinned ? "\U000F0404" : "\U000F0403"});
+            }
         }
         state.menuX = menuAt_.x;
         state.menuY = menuAt_.y;
@@ -1867,9 +1918,10 @@ void Launcher::draw() {
     scene_ = layoutLauncher(static_cast<float>(width_), static_cast<float>(height_), state, ui_);
     setInputRegion();
     syncGrab();
-    if (pointer_) {
-        const Control under = scene_.controlAt(pointer_->x, pointer_->y);
-        if (under != ui_.hovered()) {
+    if (pointer_ && aimed_) {
+        const Control under = aim();
+        // A row that is being pressed stays: the click is for it.
+        if (under != ui_.hovered() && !ui_.pressed()) {
             ui_.hover(under);
             if (app_.input()) app_.input()->updateCursor();
         }
@@ -1914,7 +1966,7 @@ void Launcher::onGrabCleared(void* data, hyprland_focus_grab_v1* grab) {
     auto& launcher = *static_cast<Launcher*>(data);
     hyprland_focus_grab_v1_destroy(grab);
     launcher.grab_ = nullptr;
-    const bool onPanel = launcher.pointer_ && !launcher.outsidePanel();
+    const bool onPanel = launcher.pointer_ && launcher.placed_ && !launcher.outsidePanel();
     const bool fresh = std::chrono::steady_clock::now() - launcher.grabStart_ < 400ms;
     if (onPanel || fresh || !launcher.open_) return;
     launcher.close();

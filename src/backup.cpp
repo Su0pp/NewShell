@@ -126,6 +126,8 @@ Result save(const std::string& path) {
     launcherOut["hidden"] = stringList(launcher.value("hidden", Json::array()), 500);
     launcherOut["usage"] = launcher.contains("usage") && launcher.at("usage").is_object() ? launcher.at("usage") : Json::object();
     json["launcher"] = launcherOut;
+    if (const Json dock = parseFile(stateDir() + "/dock.json"); dock.is_object() && dock.contains("pins"))
+        json["dock"] = {{"pins", stringList(dock.at("pins"), 100)}};
 
     Json muted = Json::array();
     for (const std::string& line : lines(readAll(notificationsFile()))) {
@@ -205,6 +207,9 @@ Result load(const std::string& path) {
         out["usage"] = usage;
         favourites = static_cast<int>(out["favorites"].size());
         writeAtomic(stateDir() + "/launcher.json", out.dump(1) + "\n");
+        // Older backups have no dock: it stays as it is.
+        if (json.contains("dock") && json.at("dock").is_object() && json.at("dock").contains("pins"))
+            writeAtomic(stateDir() + "/dock.json", Json{{"pins", stringList(json.at("dock").at("pins"), 100)}}.dump(1) + "\n");
     }
 
     if (json.contains("notifications") && json.at("notifications").is_object()) {

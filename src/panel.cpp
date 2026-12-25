@@ -336,6 +336,7 @@ void Panel::typed(const KeyPress& press) {
         case KeyPress::Kind::PageUp:
         case KeyPress::Kind::PageDown:
         case KeyPress::Kind::Menu:
+        case KeyPress::Kind::Rename:
         case KeyPress::Kind::SelectAll:
         case KeyPress::Kind::Copy:
         case KeyPress::Kind::Cut:
