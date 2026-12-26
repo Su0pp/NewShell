@@ -80,6 +80,8 @@ Settings::Settings(std::string file) {
         {"colorFormat", "Colour picker: format", "How a picked colour is copied", 0, 0, 2, 1, "", {"#rrggbb", "rgb()", "hsl()"}},
         {"emojiType", "Emoji: type into the window", "An emoji or symbol picked on :emoji is also typed into the window you were in (needs wtype). When off, it is only copied", 1, 0, 1, 1, ""},
         {"emojiSkinTone", "Emoji: skin tone", "The skin tone of people and hands picked on the :emoji page", 0, 0, 5, 1, "", {"Default (yellow)", "Light", "Medium-light", "Medium", "Medium-dark", "Dark"}},
+        {"fileSearch", "Files in the search", "A search in the launcher also finds files and folders in your home folder by name. When off, only the :files page does", 1, 0, 1, 1, ""},
+        {"privacyPill", "Microphone and camera in use", "A mark in the bar while an app listens to a microphone or has a camera open. Pointing at it shows which", 1, 0, 1, 1, ""},
         {"dock", "Dock: when it shows", "The apps you pinned and the ones that run, at the edge the bar is not on. Always keeps room for it beside the windows. On an empty workspace, it hides as soon as a window is there. Whenever it is hidden, the screen's edge brings it out", 2, 0, 3, 1, "", {"Never", "Always", "On an empty workspace", "Only at the screen's edge"}},
         {"dockPreviews", "Dock: window previews", "Pointing at a running app in the dock shows its windows, live. When off (and always on niri, which cannot share them) the popup has only their titles", 1, 0, 1, 1, ""},
         {"desktopIcons", "Desktop icons", "The files of your desktop folder on the wallpaper, and a menu on a right click there", 1, 0, 1, 1, ""},

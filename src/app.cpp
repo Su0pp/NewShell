@@ -279,6 +279,9 @@ App::App(bool atBottom) : atBottom_(atBottom) {
         lyrics_ = std::make_unique<Lyrics>();
         clipboard_ = std::make_unique<Clipboard>();
         words_ = std::make_unique<Words>();
+        files_ = std::make_unique<Files>();
+        trimAt_ = std::chrono::steady_clock::now() + 10s;  // what starting needed for a moment
+        cameras_ = std::make_unique<Cameras>();
         weather_ = std::make_unique<Weather>();
         agenda_ = std::make_unique<Agenda>();
         wallpapers_ = std::make_unique<Wallpapers>();
@@ -540,6 +543,8 @@ void App::waitForEvents() {
         {shareServer_ ? shareServer_->fd() : -1, POLLIN, 0},
         {shareServer_ ? shareServer_->clientFd() : -1, POLLIN, 0},
         {agenda_ ? agenda_->fd() : -1, POLLIN, 0},
+        {files_ ? files_->fd() : -1, POLLIN, 0},
+        {cameras_ ? cameras_->fd() : -1, POLLIN, 0},
     };
 
     // Without a deadline the process sleeps until something happens.
@@ -665,6 +670,12 @@ void App::waitForEvents() {
         redrawAll();
         if (launcher_ && launcher_->isOpen()) launcher_->calendarsChanged();
     }
+    if (fds[37].revents & POLLIN && files_ && files_->collect() && launcher_ && launcher_->isOpen()) {
+        launcher_->filesChanged();
+        changed = true;
+    }
+    if (fds[38].revents & POLLIN && cameras_) cameras_->collect();
+    checkInUse();
     checkAgenda();
     checkPower();
     checkDevices();
@@ -813,7 +824,7 @@ void App::waitForEvents() {
     if (song_ && song_->finished()) song_.reset();
     // When the last popup is gone, what it used (pictures, text, lists) is given back to the system a moment later:
     // the allocator keeps freed memory otherwise, and the shell would stay as big as its busiest moment.
-    const bool popups = panel_ || switcher_ || launcher_ || overview_ || capture_ || share_ || (windowCapture_ && !windowCapture_->idle()) || backdropCapture_;
+    const bool popups = panel_ || settingsWindow_ || switcher_ || launcher_ || overview_ || capture_ || share_ || (windowCapture_ && !windowCapture_->idle()) || backdropCapture_;
     if (popups) {
         popupsWere_ = true;
         trimAt_.reset();
@@ -1646,6 +1657,7 @@ void App::openCapture(bool record) {
                  "The compositor has no wlr-screencopy", 0, false, false});
         return;
     }
+    if (recorder_) recorder_->look();  // for the button: it starts a recording, or ends the one there is
     const std::string focused = wm_ ? wm_->focusedMonitor() : std::string{};
     Output* chosen = nullptr;
     for (auto& output : outputs_) {
@@ -1821,7 +1833,10 @@ void App::startRecording(const CaptureOverlay::Request& request, const std::stri
 
 void App::tickRecorder() {
     if (!recorder_) return;
-    if (recorder_->tick()) redrawAll();
+    if (recorder_->tick()) {
+        redrawAll();
+        if (capture_) capture_->requestRedraw();
+    }
     if (const std::optional<Recorder::Ended> ended = recorder_->takeEnded()) {
         redrawAll();
         if (ended->ok) {
@@ -1970,6 +1985,70 @@ std::shared_ptr<const Image> App::steamIcon(const std::string& game, bool& settl
         }
     }
     return bigAppIcon("steam_app_" + game);
+}
+
+namespace {
+
+std::string smallLetters(std::string text) {
+    for (char& c : text) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return text;
+}
+
+// What people call a program: the Name of the entry that starts it, else what it calls itself.
+std::string knownName(const std::vector<DesktopApp>& apps, const std::string& binary, const std::string& application, const std::string& id) {
+    std::string program = smallLetters(binary);
+    if (program.starts_with(".")) program.erase(0, 1);
+    for (const char* ending : {"-wrapped", ".bin", "-bin"})
+        if (program.ends_with(ending)) program.resize(program.size() - std::strlen(ending));
+    for (const DesktopApp& app : apps) {
+        const std::string entry = smallLetters(app.id);
+        if (!id.empty() && entry == smallLetters(id)) return app.name;
+        if (program.empty()) continue;
+        std::string command = app.exec.substr(0, app.exec.find(' '));
+        command = smallLetters(command.substr(command.rfind('/') + 1));
+        if (entry == program || entry.ends_with("." + program) || command == program) return app.name;
+    }
+    // What the sound and video libraries inside a program say says nothing.
+    const std::string said = smallLetters(application);
+    const bool vague = said.empty() || said.starts_with("webrtc") || said.starts_with("chromium") || said.starts_with("pipewire") || said.starts_with("alsa") || said.starts_with("recordstream");
+    if (!vague) return application;
+    if (program.empty() || program == "pipewire" || program == "wireplumber" || program == "electron") return "An app";
+    program[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(program[0])));
+    return program;
+}
+
+}  // namespace
+
+void App::checkInUse() {
+    const bool wanted = Settings::get().privacyPill() && audio_ && cameras_;
+    const std::vector<AudioListener> listeners = wanted ? audio_->state().listeners : std::vector<AudioListener>{};
+    const std::vector<Cameras::User> users = wanted ? cameras_->users() : std::vector<Cameras::User>{};
+    if (listeners == listenersSeen_ && users == camerasSeen_) return;
+    listenersSeen_ = listeners;
+    camerasSeen_ = users;
+    const std::vector<DesktopApp> apps = listeners.empty() && users.empty() ? std::vector<DesktopApp>{} : scanApplications();
+    const auto describe = [&](const std::vector<std::string>& names, bool muted) {
+        BarState::InUse use;
+        use.shown = !names.empty();
+        use.muted = muted;
+        std::vector<std::string> once;
+        for (const std::string& name : names)
+            if (std::ranges::find(once, name) == once.end()) once.push_back(name);
+        for (std::size_t i = 0; i < once.size() && i < 3; ++i) use.names += (i ? ", " : "") + once[i];
+        if (once.size() > 3) use.names += " and " + std::to_string(once.size() - 3) + " more";
+        return use;
+    };
+    std::vector<std::string> names;
+    bool muted = !listeners.empty();
+    for (const AudioListener& listener : listeners) {
+        names.push_back(knownName(apps, listener.binary, listener.application, listener.id));
+        muted = muted && listener.muted;
+    }
+    microphone_ = describe(names, muted);
+    names.clear();
+    for (const Cameras::User& user : users) names.push_back(knownName(apps, user.program, "", ""));
+    camera_ = describe(names, false);
+    redrawAll();
 }
 
 std::shared_ptr<const Image> App::entryIcon(const DesktopApp& entry, bool& settled) {

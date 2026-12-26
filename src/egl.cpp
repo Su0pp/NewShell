@@ -110,6 +110,7 @@ bool Egl::makeCurrentSurfaceless() const {
 }
 
 void Egl::swap(EGLSurface surface, std::span<const EGLint> damage) const {
+    if (beforeSwap_) beforeSwap_();
     if (swapWithDamage_ && !damage.empty()) {
         if (!swapWithDamage_(display_, surface, const_cast<EGLint*>(damage.data()),
                              static_cast<EGLint>(damage.size() / 4)))

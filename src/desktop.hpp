@@ -11,6 +11,7 @@ struct DesktopApp {
     std::string icon;     // a theme name or an absolute path
     std::string exec;     // the Exec line, field codes still in it
     std::string path;     // the folder to start it in, may be empty
+    std::string file;     // the entry itself
     std::string wmClass;  // what its windows call themselves (StartupWMClass), may be empty
     bool fileManager = false;  // its categories say so
     bool terminal = false;

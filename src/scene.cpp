@@ -312,6 +312,7 @@ struct Builder {
     void window(float barWidth);
     void status(float barWidth);
     void recording(float fullWidth);
+    void privacy(float fullWidth);
     float statusPillWidth() const;
     void powerCards(const Rect& shown, float open, const PowerState& power);
     void trayIcons(float left);
@@ -465,12 +466,46 @@ void Builder::recording(float fullWidth) {
     const int seconds = *state.recording;
     // The dot beats once a second.
     const float beat = seconds % 2 == 0 ? 1.0f : 0.35f;
-    shape({chip.x + 12, chip.y + (chip.height - 10) / 2, 10, 10}, 5, faded(theme::error, beat));
+    shapeOnScreen({chip.x + 12, chip.y + (chip.height - 10) / 2, 10, 10}, 5, faded(theme::error, beat));
     label({chip.x + 28, chip.y, chip.width - 32, chip.height}, [&] {
               const int h = seconds / 3600, m = seconds / 60 % 60, sec = seconds % 60;
               return h > 0 ? std::format("{}:{:02}:{:02}", h, m, sec) : std::format("{}:{:02}", m, sec);
           }(),
           text(theme::weightBold, theme::onErrorContainer), 1.0f);
+}
+
+// The mark for a microphone or camera in use, left of the others. Pointing at it makes room for the names.
+constexpr float privacySlot = 26;
+
+float privacyWidth(const BarState& state) {
+    const int marks = (state.microphone.shown ? 1 : 0) + (state.camera.shown ? 1 : 0);
+    return marks == 0 ? 0.0f : 8 + 8 + static_cast<float>(marks) * privacySlot;
+}
+
+void Builder::privacy(float fullWidth) {
+    const float resting = privacyWidth(state);
+    if (resting <= 0) return;
+    layer = &scene.status;
+    const Control control{ControlKind::Privacy};
+    const float open = std::clamp(ui.hoverAmount(control), 0.0f, 1.1f);
+    float width = resting;
+    for (const BarState::InUse* use : {&state.microphone, &state.camera})
+        if (use->shown) width += open * (use->width + 8);
+    const float right = fullWidth - hubPill - pillGap - statusPillWidth() - pillGap - (state.recording ? recordingPill + pillGap : 0.0f);
+    const Rect panel{right - width, 0, width, barHeight};
+    pill(panel, barHeight / 2, {ControlKind::Panel});
+    // It does nothing when clicked; it only has to know that the pointer is there.
+    const Rect chip = button(control, {panel.x + 4, itemTop, panel.width - 8, item}, theme::shapeFull, theme::tertiaryContainer, theme::onTertiaryContainer);
+    float x = chip.x + 4;
+    for (const auto& [use, glyph] : {std::pair{&state.microphone, state.microphone.muted ? "\U000F036D" : "\U000F036C"}, std::pair{&state.camera, "\U000F0567"}}) {
+        if (!use->shown) continue;
+        label({x, chip.y, privacySlot, chip.height}, glyph, icon(theme::onTertiaryContainer), 1.0f);
+        x += privacySlot;
+        // Once there is room for all of it: a name cut short while it opens would be drawn anew at every frame.
+        const float strength = clamp01((open - 0.75f) * 4);
+        if (strength > 0) label({x + 2, chip.y, use->width + 2, chip.height}, use->names, text(theme::weightText, theme::onTertiaryContainer), strength, true);
+        x += open * (use->width + 8);
+    }
 }
 
 // The tray and volume pill, and beside it the control centre's own pill. The
@@ -4237,6 +4272,7 @@ constexpr const char* glyphUndo = "\U000F054C";
 constexpr const char* glyphDraw = "\U000F0F49";
 constexpr const char* glyphOcr = "\U000F113D";
 constexpr const char* glyphRecord = "\U000F044A";
+constexpr const char* glyphStop = "\U000F04DB";
 constexpr const char* glyphCopy = "\U000F018F";
 constexpr const char* glyphSave = "\U000F0193";
 constexpr const char* glyphHistory = "\U000F02DA";
@@ -4602,8 +4638,10 @@ Scene layoutCapture(float width, float height, const CaptureState& state, const 
     const theme::Color goFill = state.record ? theme::error : theme::primary;
     const theme::Color goContent = state.record ? theme::onError : theme::onPrimary;
     b.buttonOnScreen(go, bar.go, 22, faded(goFill, alpha), goContent);
-    b.label({bar.go.x + 12, bar.go.y, 28, bar.go.height}, state.record ? glyphRecord : glyphCamera, iconSized(goContent, 20), alpha);
-    b.label({bar.go.x + 44, bar.go.y, bar.go.width - 52, bar.go.height}, state.record ? "Start" : "Capture",
+    b.label({bar.go.x + 12, bar.go.y, 28, bar.go.height}, !state.record ? glyphCamera : state.recording ? glyphStop : glyphRecord,
+            iconSized(goContent, 20), alpha);
+    b.label({bar.go.x + 44, bar.go.y, bar.go.width - 52, bar.go.height}, 
+            !state.record ? "Capture" : state.recording ? "Stop" : "Start",
             text(theme::weightBold, goContent, 14), alpha, true);
     const Control recents{ControlKind::CaptureRecents};
     b.buttonOnScreen(recents, bar.recents, 22,
@@ -5538,13 +5576,17 @@ Scene layoutBar(float width, float height, const BarState& state, const Interact
     const float left = builder.workspaces();
     builder.window(width);
     builder.centre(width, std::max(left, statusWidth(ui, state) + hubPill + pillGap +
-                                             (state.recording ? recordingPill + pillGap : 0.0f)));
+                                             (state.recording ? recordingPill + pillGap : 0.0f) +
+                                             (privacyWidth(state) > 0 ? privacyWidth(state) + pillGap : 0.0f)));
     builder.recording(width);
+    builder.privacy(width);
     builder.status(width);  // last, so its popup is on top
     return std::move(builder.scene);
 }
 
 // ---- The password prompt -------------------------------------------------------------------
+
+TextStyle privacyStyle() { return text(theme::weightText, theme::onTertiaryContainer); }
 
 TextStyle promptMessageStyle() {
     TextStyle style = text(theme::weightText, theme::onSurface, 14);

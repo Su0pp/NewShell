@@ -124,6 +124,13 @@ struct BarState {
     int unread = 0;     // notifications waiting, for the hub button's dot
     bool dnd = false;   // Do Not Disturb, which the hub button's bell shows
     std::optional<int> recording;  // seconds recorded so far while the screen is being recorded
+    // Who listens to a microphone and who has a camera open: names, and how wide they are.
+    struct InUse {
+        bool shown = false, muted = false;
+        std::string names;
+        float width = 0;
+    };
+    InUse microphone, camera;
     std::optional<float> scrub;  // where the progress bar is being dragged to
     std::optional<Cava::Levels> levels;  // empty without a visualizer
     const AudioState* audio = nullptr;
@@ -484,6 +491,7 @@ struct CaptureState {
     int delay = 0;                        // seconds
     bool copy = true, save = true;
     bool record = false;                      // recording a video, not taking a picture
+    bool recording = false;                   // one is being made right now: the button ends it
     bool audioDesktop = true, audioMic = false;
     bool markUp = false;      // the drawing tools are on show
     int markTool = 0, markColor = 0, markSize = 1;
@@ -638,6 +646,7 @@ struct PromptState {
 inline constexpr float promptWidth = 440;
 inline constexpr float promptTextWidth = promptWidth - 48;
 TextStyle promptMessageStyle();
+TextStyle privacyStyle();  // the names beside the microphone and camera marks
 TextStyle promptCommandStyle();
 Scene layoutPrompt(float width, float height, const PromptState& state, const Interaction& ui);
 

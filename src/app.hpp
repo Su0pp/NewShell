@@ -40,6 +40,8 @@
 #include "logind.hpp"
 #include "clipboard.hpp"
 #include "words.hpp"
+#include "files.hpp"
+#include "camera.hpp"
 #include "weather.hpp"
 #include "lyrics.hpp"
 #include "wifi.hpp"
@@ -192,6 +194,7 @@ public:
     bool captureWindows();
     bool overviewOpen() const { return overview_ != nullptr; }
     // The desktop: its files, what is chosen there, and the part of it on a monitor (nullptr without one).
+    bool hasDesk() const { return deskFolder_ != nullptr; }
     DeskFolder& deskFolder() { return *deskFolder_; }
     DeskState& desk() { return deskState_; }
     Desk* deskOn(const std::string& monitor) const;
@@ -301,6 +304,10 @@ public:
     Bluetooth* bluetooth() const { return bluetooth_.get(); }  // nullptr without a system bus
     Clipboard& clipboard() { return *clipboard_; }
     Words& words() { return *words_; }
+    Files& files() { return *files_; }
+    // Who listens to a microphone, and who has a camera open.
+    const BarState::InUse& microphone() const { return microphone_; }
+    const BarState::InUse& camera() const { return camera_; }
     ArtLoader& art() { return *art_; }
     Lyrics* lyrics() const { return lyrics_.get(); }  // always there; idle without Kaiku
     Wifi* wifi() const { return wifi_.get(); }                 // likewise
@@ -316,7 +323,10 @@ public:
     PointerTarget* targetFor(const wl_surface* surface) const;
     // Created on first use, so call it only with an EGL surface current.
     Renderer& renderer() {
-        if (!renderer_) renderer_ = std::make_unique<Renderer>();
+        if (!renderer_) {
+            renderer_ = std::make_unique<Renderer>();
+            egl_->onSwap([this] { if (renderer_) renderer_->flush(); });
+        }
         return *renderer_;
     }
     bool atBottom() const { return atBottom_; }
@@ -438,6 +448,12 @@ private:
     std::unique_ptr<Lyrics> lyrics_;
     std::unique_ptr<Clipboard> clipboard_;
     std::unique_ptr<Words> words_;
+    std::unique_ptr<Files> files_;
+    std::unique_ptr<Cameras> cameras_;
+    void checkInUse();
+    std::vector<AudioListener> listenersSeen_;
+    std::vector<Cameras::User> camerasSeen_;
+    BarState::InUse microphone_, camera_;
     std::unique_ptr<Weather> weather_;
     std::unique_ptr<Agenda> agenda_;
     void checkAgenda();

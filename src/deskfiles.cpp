@@ -410,6 +410,29 @@ void DeskFolder::take(const std::vector<std::string>& paths, bool move, const st
     if (!places.empty()) place(places);
 }
 
+std::string DeskFolder::addLauncher(const DesktopApp& app) {
+    std::ifstream in(app.file, std::ios::binary);
+    const std::string entry{std::istreambuf_iterator<char>(in), {}};
+    if (!in || entry.empty()) return "Its entry cannot be read";
+    std::error_code error;
+    fs::create_directories(path_, error);
+    const std::string target = path_ + "/" + app.id + ".desktop";
+    const int out = ::open(target.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0755);
+    if (out < 0) return std::strerror(errno);
+    std::size_t done = 0;
+    while (done < entry.size()) {
+        const ssize_t n = write(out, entry.data() + done, entry.size() - done);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) break;
+        done += static_cast<std::size_t>(n);
+    }
+    const int problem = errno;
+    ::close(out);
+    if (done == entry.size()) return "";
+    unlink(target.c_str());
+    return std::strerror(problem);
+}
+
 void DeskFolder::trust(const std::string& name) {
     const DeskFile* file = find(name);
     struct stat info{};

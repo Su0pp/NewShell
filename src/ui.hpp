@@ -136,6 +136,7 @@ enum class ControlKind {
     CaptureAudioDesktop,
     CaptureAudioMic,
     Recording,
+    Privacy,  // the mark for microphone and camera
     CaptureRecents,
     CaptureRecent,
     CaptureRecentOpen,
@@ -194,6 +195,7 @@ inline bool isClickable(const Control& control) {
     switch (control.kind) {
         case ControlKind::None:
         case ControlKind::Panel:
+        case ControlKind::Privacy:
         case ControlKind::Calendar:
         case ControlKind::LevelArea:
         case ControlKind::BluetoothList:

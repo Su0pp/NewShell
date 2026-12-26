@@ -177,6 +177,7 @@ private:
     int windowAt(const Point& at) const;
     Rect area() const;
     bool hasArea() const;
+    bool stops() const;  // the button ends the recording that is running
     Rect clamped(Rect rect) const;
 
     void draw();

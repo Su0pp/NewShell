@@ -92,6 +92,7 @@ Parsed parseEntry(const std::string& file, const std::string& id, const std::vec
     Parsed parsed;
     DesktopApp& app = parsed.app;
     app.id = id;
+    app.file = file;
     std::string type = "Application", tryExec, onlyShowIn, notShowIn;
     bool noDisplay = false, hidden = false, inside = false, haveName = false;
     std::string line;

@@ -34,6 +34,14 @@ struct AudioStream {
     bool operator==(const AudioStream&) const = default;
 };
 
+// An app that listens to a microphone.
+struct AudioListener {
+    std::string application, binary, id;  // what it calls itself, its program, its desktop entry if it says so
+    bool muted = false;                   // the microphone is, so it hears nothing
+
+    bool operator==(const AudioListener&) const = default;
+};
+
 // What the bar shows about audio at one moment.
 struct AudioState {
     bool connected = false;  // to a sound server
@@ -42,6 +50,7 @@ struct AudioState {
     std::string defaultOutput;  // device names
     std::string defaultInput;
     std::vector<AudioStream> apps;
+    std::vector<AudioListener> listeners;
 
     // The default devices, or nullptr.
     const AudioDevice* output() const;
@@ -160,6 +169,7 @@ private:
     static void onSource(pa_context* context, const pa_source_info* info, int end, void* data);
     static void onStream(pa_context* context, const pa_sink_input_info* info, int end,
                          void* data);
+    static void onListener(pa_context* context, const pa_source_output_info* info, int end, void* data);
     static void onClient(pa_context* context, const pa_client_info* info, int end, void* data);
     static void onVolumeSent(pa_context* context, int success, void* data);
     static void onMuteSent(pa_context* context, int success, void* data);
@@ -177,6 +187,12 @@ private:
     Nodes outputs_;
     Nodes inputs_;
     Nodes apps_;
+    struct Listener {
+        AudioListener who;
+        std::uint32_t source = PA_INVALID_INDEX;
+        bool paused = false;
+    };
+    std::map<std::uint32_t, Listener> listeners_;  // by index
     DefaultDevice output_;
     DefaultDevice input_;
 

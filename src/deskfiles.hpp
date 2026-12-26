@@ -76,6 +76,10 @@ public:
     std::string makeFolder();
     // Copies or moves files in here, or into a folder of the desktop. Where they should lie once they are there.
     void take(const std::vector<std::string>& paths, bool move, const std::string& into, const std::optional<Place>& at);
+    // An app's launcher, under the name its entry has: whether it is here, and a copy of it that may be started.
+    // An error to show, or "".
+    bool hasLauncher(const DesktopApp& app) { return find(app.id + ".desktop") != nullptr; }
+    std::string addLauncher(const DesktopApp& app);
     void trust(const std::string& name);  // marks a launcher as a program
     void open(const DeskFile& file) const;
 

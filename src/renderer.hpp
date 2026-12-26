@@ -7,6 +7,7 @@
 #include <string>
 #include <unordered_map>
 #include <tuple>
+#include <vector>
 
 #include "art.hpp"
 #include "text.hpp"
@@ -37,6 +38,8 @@ public:
     // Clears to transparent and sets up the logical to real pixel mapping.
     void begin(int logicalWidth, int logicalHeight, int bufferWidth, int bufferHeight);
     void roundedRect(const Rect& rect, const Radii& radii, const theme::Color& color);
+    // Sends what is still waiting. Before the buffers are swapped.
+    void flush();
     // Everything drawn after this shows only inside the rectangle (logical pixels), until
     // unclip(): for a list that scrolls.
     void clip(const Rect& area);
@@ -94,9 +97,11 @@ private:
 
     GLuint program_ = 0;
     GLint viewportLocation_ = -1;
-    GLint rectLocation_ = -1;
-    GLint radiiLocation_ = -1;
-    GLint colorLocation_ = -1;
+    struct ShapeData {
+        float rect[4], radii[4], color[4];
+    };
+    GLuint shapeArray_ = 0, shapeBuffer_ = 0;
+    std::vector<ShapeData> shapes_;  // not sent yet
 
     int bufferHeight_ = 0;
 

@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <ctime>
 #include <filesystem>
 #include <fstream>
@@ -285,6 +286,7 @@ Launcher::Launcher(App& app, wl_output* output, std::string outputName, std::str
     };
 
     apps_ = scanApplications();
+    app_.files().forget();
     rebuild();
 
     surface_ = wl_compositor_create_surface(app_.compositor());
@@ -433,6 +435,7 @@ void Launcher::rank(const std::string& query) {
         {":colors", "Pick a colour from the screen, or copy an earlier one; :colors #7aa2f7 writes it in the other formats", ":colors "},
         {":emoji", "Emoji and symbols: text after it searches by name; Enter copies one (also :symbols for symbols alone)", ":emoji "},
         {":event dentist tomorrow 14:30", "Adds an event to the calendar (also :add); without words it lists what is coming up", ":event "},
+        {":files report", "Files and folders in your home folder, by any part of their names. Enter opens one, Ctrl+Enter its folder", ":files "},
         {":fill pattern", "Words that fit blanks, like :fill ra__g_r (_ or ? is a blank)", ":fill "},
         {":hidden", "Hidden apps: text after it filters; right-click an app to unhide it", ":hidden "},
         {":location Helsinki", "Where you are, for night mode and the weather: a town, or latitude and longitude (north and east are positive)", ":location "},
@@ -979,6 +982,19 @@ void Launcher::rank(const std::string& query) {
         }
         return;
     }
+    if (isPage({":files", ":file", ":find"})) {
+        const std::string typed = trimmed(query_);
+        const std::size_t space = typed.find(' ');
+        const std::string text = space == std::string::npos ? "" : trimmed(typed.substr(space));
+        if (text.empty()) {
+            empty_ = "Type a part of a file's or folder's name";
+            return;
+        }
+        fileRows(text, 100);
+        if (rows_.empty()) empty_ = app_.files().busy() ? "Looking\u2026" : "No file or folder matches \u201c" + text + "\u201d";
+        else footer_ = "Enter opens it  \u00b7  Ctrl+Enter opens its folder  \u00b7  right click for more";
+        return;
+    }
     if (isPage({":hidden"})) {
         const std::size_t space = query.find(' ');
         const std::string filter = space == std::string::npos ? "" : trimmed(query.substr(space));
@@ -1138,6 +1154,8 @@ void Launcher::rank(const std::string& query) {
             rows_.push_back(std::move(row));
             ++listed;
         }
+        // Files, once there is enough of a name to go by.
+        if (Settings::get().fileSearch() && trimmed(query_).size() >= 3) fileRows(trimmed(query_), 5);
         // Always the last choice, and the only one when no app matches.
         Row row;
         row.what = Row::Do::Web;
@@ -1150,6 +1168,76 @@ void Launcher::rank(const std::string& query) {
     } else if (rows_.empty()) {
         empty_ = "No apps match “" + trimmed(query_) + "”";
     }
+}
+
+namespace {
+
+const char* fileGlyph(const std::string& path, bool folder) {
+    if (folder) return "\U000F024B";
+    const std::size_t dot = path.rfind('.');
+    const std::string ending = dot == std::string::npos || dot < path.rfind('/') ? "" : lowered(path.substr(dot + 1));
+    const auto among = [&](std::initializer_list<const char*> endings) { return std::ranges::any_of(endings, [&](const char* one) { return ending == one; }); };
+    if (among({"png", "jpg", "jpeg", "webp", "gif", "svg", "avif", "heic", "bmp", "tiff", "xcf", "kra", "psd"})) return "\U000F021F";
+    if (among({"mp3", "opus", "ogg", "flac", "m4a", "wav", "aac", "mid"})) return "\U000F0223";
+    if (among({"mp4", "mkv", "webm", "mov", "avi", "m4v"})) return "\U000F022B";
+    if (among({"pdf"})) return "\U000F0226";
+    if (among({"zip", "tar", "gz", "xz", "zst", "7z", "rar", "bz2", "tgz"})) return "\U000F05C4";
+    if (among({"c", "cpp", "h", "hpp", "py", "js", "ts", "rs", "go", "java", "qml", "lua", "sh", "html", "css", "json", "toml", "yaml", "yml", "xml", "kdl", "nix"})) return "\U000F022E";
+    if (among({"md", "txt", "odt", "doc", "docx", "rtf", "log", "tex", "epub"})) return "\U000F0219";
+    return "\U000F0214";
+}
+
+}  // namespace
+
+void Launcher::fileRows(const std::string& text, std::size_t limit) {
+    Files& files = app_.files();
+    files.search(text, limit);
+    const std::string wanted = Files::smallLetters(text);
+    // Until the answer is there, those of the one before that still fit: the list would flicker at every letter.
+    const bool before = files.busy();
+    if (before && (files.searched().empty() || !wanted.starts_with(files.searched()))) return;
+    const auto now = std::time(nullptr);
+    bool first = true;
+    std::size_t shown = 0;
+    for (const Files::Found& file : files.found()) {
+        if (shown >= limit) break;
+        const std::size_t slash = file.path.rfind('/');
+        const std::string name = file.path.substr(slash + 1);
+        if (before && Files::smallLetters(name).find(wanted) == std::string::npos) continue;
+        std::string folder = file.path.substr(0, slash);
+        if (const char* home = std::getenv("HOME"); home && *home && (folder + "/").starts_with(std::string(home) + "/")) folder = "~" + folder.substr(std::strlen(home));
+        Row row;
+        row.what = Row::Do::File;
+        row.text = file.path;
+        row.expression = file.folder ? "folder" : "";
+        row.view.kind = LauncherRow::Kind::Action;
+        row.view.section = first ? "Files" : "";
+        row.view.glyph = fileGlyph(file.path, file.folder);
+        row.view.title = name;
+        row.view.subtitle = folder;
+        if (!file.folder) row.view.subtitle += "  \u00b7  " + byteSize(file.size);
+        if (const std::string when = ago((static_cast<std::int64_t>(now) - file.changed) * 1000, file.changed > 0 && file.changed <= now); !when.empty()) row.view.subtitle += "  \u00b7  " + when;
+        rows_.push_back(std::move(row));
+        first = false;
+        ++shown;
+    }
+}
+
+void Launcher::filesChanged() {
+    const std::string typed = lowered(trimmed(query_));
+    if (typed.starts_with(":") && !typed.starts_with(":fi")) return;
+    // The selection stays on what it is on; at the top it stays at the top.
+    const bool top = selected_ <= 0 || selected_ >= static_cast<int>(rows_.size());
+    const Row::Do what = top ? Row::Do::None : rows_[static_cast<std::size_t>(selected_)].what;
+    const std::string text = top ? "" : rows_[static_cast<std::size_t>(selected_)].text;
+    closeMenu();
+    rebuild();
+    if (!top) {
+        for (std::size_t i = 0; i < rows_.size(); ++i)
+            if (rows_[i].what == what && rows_[i].text == text && what != Row::Do::App) selected_ = static_cast<int>(i);
+    }
+    scroll_.setTarget(std::clamp(scroll_.target(), 0.0f, maxScroll()));
+    requestRedraw();
 }
 
 void Launcher::rebuild() {
@@ -1439,6 +1527,10 @@ void Launcher::launch(int index) {
             if (Settings::get().emojiType())
                 launchCommand({"sh", "-c", "sleep 0.25; command -v wtype >/dev/null 2>&1 && exec wtype -- \"$1\"", "sh", row.view.glyph});
             break;
+        case Row::Do::File:
+            if (row.expression == "folder") app_.openFolder(row.text);
+            else launchCommand({"xdg-open", row.text});
+            break;
         case Row::Do::Web: launchCommand({"xdg-open", std::string(searchUrl) + urlEncoded(row.text)}); break;
         case Row::Do::Window:
             // After the launcher has gone, or the compositor hands the focus back to the old window.
@@ -1600,6 +1692,9 @@ void Launcher::typed(const KeyPress& press) {
         case KeyPress::Kind::Enter:
             if (menuRow_ >= 0) {
                 closeMenu();
+            } else if (press.ctrl && selected_ >= 0 && selected_ < static_cast<int>(rows_.size()) && rows_[static_cast<std::size_t>(selected_)].what == Row::Do::File) {
+                menuRow_ = selected_;
+                menuAct("filefolder");
             } else {
                 launch(selected_);
             }
@@ -1645,7 +1740,7 @@ void Launcher::typed(const KeyPress& press) {
 void Launcher::openMenu(int index, float x, float y) {
     if (index < 0 || index >= static_cast<int>(rows_.size())) return;
     const Row::Do what = rows_[static_cast<std::size_t>(index)].what;
-    if (what != Row::Do::App && what != Row::Do::Clip) return;
+    if (what != Row::Do::App && what != Row::Do::Clip && what != Row::Do::File) return;
     menuRow_ = index;
     menuAt_ = {x, y};
     selected_ = index;
@@ -1674,12 +1769,31 @@ void Launcher::menuAct(const std::string& id) {
         }
         return;
     }
+    if (rows_[static_cast<std::size_t>(row)].what == Row::Do::File) {
+        const std::string path = rows_[static_cast<std::size_t>(row)].text;
+        if (id == "openfile") {
+            launch(row);
+            return;
+        }
+        if (id == "filefolder") app_.openFolder(path.substr(0, std::max<std::size_t>(path.rfind('/'), 1)));
+        else if (id == "copypath") launchCommand({"wl-copy", "--", path});
+        close();
+        return;
+    }
     if (rows_[static_cast<std::size_t>(row)].what != Row::Do::App) return;
     const std::string appId = apps_[static_cast<std::size_t>(rows_[static_cast<std::size_t>(row)].app)].id;
     if (id == "favorite") prefs_.toggleFavorite(appId);
     else if (id == "hide") prefs_.setHidden(appId, true);
     else if (id == "unhide") prefs_.setHidden(appId, false);
     else if (id == "dock" && app_.hasDock()) app_.dock().setPinned(appId, !app_.dock().pinned(appId));
+    else if (id == "desk" && app_.hasDesk()) {
+        const DesktopApp& app = apps_[static_cast<std::size_t>(rows_[static_cast<std::size_t>(row)].app)];
+        DeskFolder& folder = app_.deskFolder();
+        const bool there = folder.hasLauncher(app);
+        const std::string problem = there ? folder.trash({app.id + ".desktop"}) : folder.addLauncher(app);
+        if (!problem.empty())
+            app_.say("\U000F0028", there ? "Not removed from the desktop" : "Not added to the desktop", problem);
+    }
     const int keep = selected_;
     rebuild();
     selected_ = std::clamp(keep, 0, std::max(0, static_cast<int>(rows_.size()) - 1));
@@ -2026,6 +2140,12 @@ LauncherState Launcher::gather() {
         state.menu.push_back({"clearclip", "Clear all history", glyphDeleteAll});
         state.menuX = menuAt_.x;
         state.menuY = menuAt_.y;
+    } else if (menuRow_ >= 0 && menuRow_ < static_cast<int>(rows_.size()) && rows_[static_cast<std::size_t>(menuRow_)].what == Row::Do::File) {
+        state.menu.push_back({"openfile", "Open", "\U000F03CC"});
+        state.menu.push_back({"filefolder", "Open its folder", "\U000F0770"});
+        state.menu.push_back({"copypath", "Copy path", glyphCopy});
+        state.menuX = menuAt_.x;
+        state.menuY = menuAt_.y;
     } else if (menuRow_ >= 0 && menuRow_ < static_cast<int>(rows_.size())) {
         const bool hiddenList = rows_[static_cast<std::size_t>(menuRow_)].what == Row::Do::App &&
                                 prefs_.hidden(apps_[static_cast<std::size_t>(rows_[static_cast<std::size_t>(menuRow_)].app)].id);
@@ -2038,6 +2158,10 @@ LauncherState Launcher::gather() {
             if (app_.hasDock()) {
                 const bool pinned = app_.dock().pinned(apps_[static_cast<std::size_t>(rows_[static_cast<std::size_t>(menuRow_)].app)].id);
                 state.menu.push_back({"dock", pinned ? "Unpin from dock" : "Pin to dock", pinned ? "\U000F0404" : "\U000F0403"});
+            }
+            if (app_.hasDesk()) {
+                const bool there = app_.deskFolder().hasLauncher(apps_[static_cast<std::size_t>(rows_[static_cast<std::size_t>(menuRow_)].app)]);
+                state.menu.push_back({"desk", there ? "Remove from desktop" : "Add to desktop", there ? "\U000F0D90" : "\U000F0379"});
             }
         }
         state.menuX = menuAt_.x;

@@ -53,6 +53,8 @@ public:
     int notificationSeconds() const { return static_cast<int>(value("notificationSeconds")); }
     int volumeStep() const { return static_cast<int>(value("volumeStep")); }
     bool showPassiveTrayItems() const { return value("showPassiveTrayItems") != 0; }
+    bool fileSearch() const { return value("fileSearch") != 0; }
+    bool privacyPill() const { return value("privacyPill") != 0; }
     bool lyricsInBar() const { return value("lyricsInBar") != 0; }
     bool lyricsInPlayers() const { return value("lyricsInPlayers") != 0; }
     bool lyricsRoman() const { return value("lyricsRoman") != 0; }

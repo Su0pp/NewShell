@@ -720,8 +720,16 @@ void CaptureOverlay::say(const std::string& note) {
     requestRedraw();
 }
 
+bool CaptureOverlay::stops() const { return record_ && app_.recording(); }
+
 void CaptureOverlay::go(bool ocr) {
     if (!open_) return;
+    if (stops()) {
+        // There is one recording at a time, so no area is needed.
+        close();
+        app_.stopRecording();
+        return;
+    }
     if (!hasArea()) {
         say(mode_ == Mode::Window ? "Point at a window first" : "Drag to select an area first");
         return;
@@ -1125,13 +1133,13 @@ void CaptureOverlay::pointerButton(bool pressed) {
                     picked_ = under;
                     lastClickWindow_ = under;
                     lastClick_ = now;
-                    if (again) go();
+                    if (again && !stops()) go();
                 }
             } else if (mode_ == Mode::Screen) {
                 const bool again = lastClickWindow_ == -1 && now - lastClick_ < 450ms;
                 lastClickWindow_ = -1;
                 lastClick_ = now;
-                if (again) go();
+                if (again && !stops()) go();
             }
         }
         pressedOnPicture_ = false;
@@ -1160,6 +1168,7 @@ CaptureState CaptureOverlay::gather() {
     state.copy = copy_;
     state.save = save_;
     state.record = record_;
+    state.recording = app_.recording();
     state.markUp = markUp_;
     state.markTool = markTool_;
     state.markColor = markColor_;
@@ -1191,7 +1200,8 @@ CaptureState CaptureOverlay::gather() {
             state.windowTitle = windows_[static_cast<std::size_t>(index)].title;
         }
     }
-    if (mode_ == Mode::Region && !hasSelection_ && state.note.empty()) state.note = "Drag to select an area";
+    if (stops() && state.note.empty()) state.note = "A recording is running";
+    else if (mode_ == Mode::Region && !hasSelection_ && state.note.empty()) state.note = "Drag to select an area";
     state.recentsOpen = recentsOpen_;
     if (recentsOpen_) {
         for (const shot::Recent& item : recents_) {

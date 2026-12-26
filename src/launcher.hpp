@@ -99,6 +99,7 @@ public:
     void placesChanged();  // places looked up for `:location` came in
     void calendarsChanged();  // for `:event` and `:calendars`
     void wordsChanged();
+    void filesChanged();
     // Fades away. Whoever owns the launcher deletes it once finished() is true.
     void close();
     // Escape: the menu first, then the launcher.
@@ -125,7 +126,7 @@ private:
     // One row as the launcher knows it: what it looks like and what Enter does.
     struct Row {
         LauncherRow view;
-        enum class Do { None, App, Copy, Window, Action, Web, Fill, Clip, Setting, ClearAnswers, Location, Backup, Emoji, Pick, EventAdd, EventRemove, CalendarAdd, CalendarRemove } what = Do::None;
+        enum class Do { None, App, Copy, Window, Action, Web, Fill, Clip, Setting, ClearAnswers, Location, Backup, Emoji, Pick, EventAdd, EventRemove, CalendarAdd, CalendarRemove, File } what = Do::None;
         int app = -1;      // an index into apps_
         std::size_t clip = 0;      // an index into the clipboard history
         std::size_t clipHash = 0;  // tells an entry apart after the history changed
@@ -142,6 +143,8 @@ private:
     LauncherState gather();
     void rebuild();
     void rank(const std::string& query);
+    // The files found for the text, as many as `limit`, under a heading.
+    void fileRows(const std::string& text, std::size_t limit);
     int score(const DesktopApp& app, const std::string& query) const;
     std::vector<Action> actions() const;
     void runAction(const std::string& key);

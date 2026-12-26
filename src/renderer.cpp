@@ -18,6 +18,28 @@ namespace {
 
 // One quad per shape, built from gl_VertexID, so no vertex buffers are needed.
 // It is one pixel larger than the shape to leave room for antialiasing.
+constexpr const char* shapeVertexSource = R"(#version 300 es
+precision highp float;
+uniform vec2 uViewport;
+layout(location = 0) in vec4 aRect;  // x, y, width, height in real pixels
+layout(location = 1) in vec4 aRadii;  // top left, top right, bottom right, bottom left
+layout(location = 2) in vec4 aColor;  // premultiplied
+out vec2 vPosition;
+flat out vec4 vRect;
+flat out vec4 vRadii;
+flat out vec4 vColor;
+void main() {
+    vec2 corner = vec2(gl_VertexID & 1, gl_VertexID >> 1);
+    vPosition = aRect.xy - 1.0 + corner * (aRect.zw + 2.0);
+    vRect = aRect;
+    vRadii = aRadii;
+    vColor = aColor;
+    vec2 clip = vPosition / uViewport * 2.0 - 1.0;
+    gl_Position = vec4(clip.x, -clip.y, 0.0, 1.0);
+}
+)";
+
+// The same for pictures and waves, which come one at a time.
 constexpr const char* vertexSource = R"(#version 300 es
 precision highp float;
 uniform vec2 uViewport;
@@ -35,19 +57,19 @@ void main() {
 // that distance into coverage gives smooth edges at any scale.
 constexpr const char* fragmentSource = R"(#version 300 es
 precision highp float;
-uniform vec4 uRect;
-uniform vec4 uRadii;  // top left, top right, bottom right, bottom left
-uniform vec4 uColor;  // premultiplied
+flat in vec4 vRect;
+flat in vec4 vRadii;
+flat in vec4 vColor;
 in vec2 vPosition;
 out vec4 fragColor;
 void main() {
-    vec2 halfSize = uRect.zw * 0.5;
-    vec2 p = vPosition - (uRect.xy + halfSize);
-    float radius = p.x < 0.0 ? (p.y < 0.0 ? uRadii.x : uRadii.w)
-                             : (p.y < 0.0 ? uRadii.y : uRadii.z);
+    vec2 halfSize = vRect.zw * 0.5;
+    vec2 p = vPosition - (vRect.xy + halfSize);
+    float radius = p.x < 0.0 ? (p.y < 0.0 ? vRadii.x : vRadii.w)
+                             : (p.y < 0.0 ? vRadii.y : vRadii.z);
     vec2 q = abs(p) - halfSize + radius;
     float distance = min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - radius;
-    fragColor = uColor * clamp(0.5 - distance, 0.0, 1.0);
+    fragColor = vColor * clamp(0.5 - distance, 0.0, 1.0);
 }
 )";
 
@@ -169,11 +191,19 @@ GLuint linkProgram(const char* vertexCode, const char* fragmentCode) {
 }  // namespace
 
 Renderer::Renderer() {
-    program_ = linkProgram(vertexSource, fragmentSource);
+    program_ = linkProgram(shapeVertexSource, fragmentSource);
     viewportLocation_ = glGetUniformLocation(program_, "uViewport");
-    rectLocation_ = glGetUniformLocation(program_, "uRect");
-    radiiLocation_ = glGetUniformLocation(program_, "uRadii");
-    colorLocation_ = glGetUniformLocation(program_, "uColor");
+    glGenVertexArrays(1, &shapeArray_);
+    glGenBuffers(1, &shapeBuffer_);
+    glBindVertexArray(shapeArray_);
+    glBindBuffer(GL_ARRAY_BUFFER, shapeBuffer_);
+    for (GLuint i = 0; i < 3; ++i) {
+        glEnableVertexAttribArray(i);
+        glVertexAttribPointer(i, 4, GL_FLOAT, GL_FALSE, sizeof(ShapeData),
+                              reinterpret_cast<const void*>(static_cast<std::uintptr_t>(i * 4 * sizeof(float))));
+        glVertexAttribDivisor(i, 1);  // one set for each shape
+    }
+    glBindVertexArray(0);
 
     waveProgram_ = linkProgram(vertexSource, waveFragmentSource);
     waveViewportLocation_ = glGetUniformLocation(waveProgram_, "uViewport");
@@ -201,6 +231,7 @@ Renderer::Renderer() {
 
 void Renderer::begin(int logicalWidth, int logicalHeight, int bufferWidth, int bufferHeight) {
     forgetDeadBuffers();
+    shapes_.clear();
     scaleX_ = static_cast<float>(bufferWidth) / logicalWidth;
     scaleY_ = static_cast<float>(bufferHeight) / logicalHeight;
 
@@ -242,15 +273,27 @@ void Renderer::roundedRect(const Rect& rect, const Radii& radii, const theme::Co
     const float scale = std::min(scaleX_, scaleY_);
     const auto fit = [&](float radius) { return std::min(radius * scale, limit); };
 
+    shapes_.push_back({{left, top, width, height},
+                       {fit(radii.topLeft), fit(radii.topRight), fit(radii.bottomRight), fit(radii.bottomLeft)},
+                       {color.r * color.a, color.g * color.a, color.b * color.a, color.a}});
+}
+
+// Shapes that follow each other go to the driver together: a call for each of the visualizer's bars, at every
+// frame, was most of what the shell cost while music plays. Anything else that is drawn sends them first, so
+// the order stays as it was asked for.
+void Renderer::flush() {
+    if (shapes_.empty()) return;
     glUseProgram(program_);
-    glUniform4f(rectLocation_, left, top, width, height);
-    glUniform4f(radiiLocation_, fit(radii.topLeft), fit(radii.topRight), fit(radii.bottomRight),
-                fit(radii.bottomLeft));
-    glUniform4f(colorLocation_, color.r * color.a, color.g * color.a, color.b * color.a, color.a);
-    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    glBindVertexArray(shapeArray_);
+    glBindBuffer(GL_ARRAY_BUFFER, shapeBuffer_);
+    glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(shapes_.size() * sizeof(ShapeData)), shapes_.data(), GL_STREAM_DRAW);
+    glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, static_cast<GLsizei>(shapes_.size()));
+    glBindVertexArray(0);
+    shapes_.clear();
 }
 
 void Renderer::clip(const Rect& area) {
+    flush();
     const Rect real = snapped(area);
     glEnable(GL_SCISSOR_TEST);
     // OpenGL counts rows from the bottom.
@@ -258,11 +301,15 @@ void Renderer::clip(const Rect& area) {
               std::max(0, static_cast<GLsizei>(real.width)), std::max(0, static_cast<GLsizei>(real.height)));
 }
 
-void Renderer::unclip() { glDisable(GL_SCISSOR_TEST); }
+void Renderer::unclip() {
+    flush();
+    glDisable(GL_SCISSOR_TEST);
+}
 
 void Renderer::wave(float x, float y, float width, float amplitude, float wavelength, float phase,
                     float thickness, const theme::Color& color) {
     if (width <= 0.0f || color.a <= 0.0f) return;
+    flush();
     const float sx = scaleX_, sy = scaleY_;
     const float half = thickness * 0.5f * sy, amp = amplitude * sy;
     const float left = x * sx - half, right = (x + width) * sx + half;
@@ -280,6 +327,7 @@ void Renderer::picture(const Rect& rect, float radius, const Image& image, float
 
     const GLuint texture = pictureTexture(image);
     if (texture == 0) return;  // a GPU buffer that could not be imported
+    flush();
     glUseProgram(pictureProgram_);
     glBindTexture(GL_TEXTURE_2D, texture);
     glUniform4f(pictureRectLocation_, area.x, area.y, area.width, area.height);
@@ -450,6 +498,7 @@ void Renderer::text(const Rect& box, const std::string& content, const TextStyle
     if (maxWidth <= 0) return;
     // Icons are never shortened to an ellipsis.
     const CachedText& cached = cachedText(content, style, style.icon ? 0 : maxWidth);
+    flush();
 
     // Whole real pixels, so the glyphs are not resampled and stay crisp.
     const float x = std::round(alignLeft ? box.x * scaleX_ - cached.startX

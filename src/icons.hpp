@@ -35,18 +35,23 @@ private:
         std::vector<std::string> roots;  // the folders that hold it
         std::vector<Directory> directories;
         std::vector<std::string> inherits;
+        // The folders that exist, the size nearest to the wanted one first, each with its "/".
+        std::vector<std::string> folders;
     };
 
     const Theme& load(const std::string& name);
     // The theme, what it inherits from and the fallbacks, in search order.
     std::vector<const Theme*> chain();
     std::string find(const std::string& name);
+    std::string search(const std::string& name);
     std::string findIn(const Theme& theme, const std::string& name) const;
+    void listFolders(Theme& theme) const;
 
     std::string theme_;
     int size_;
     std::vector<std::string> bases_;  // folders that contain themes
     std::map<std::string, Theme> themes_;
+    std::chrono::steady_clock::time_point listed_{};  // when the themes' folders were looked at
     std::map<std::string, std::string> found_;  // name to path, "" = nowhere
 };
 

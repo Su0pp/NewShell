@@ -6,7 +6,9 @@
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 
+#include <functional>
 #include <span>
+#include <utility>
 
 // One EGL display and OpenGL ES context, shared by every surface.
 class Egl {
@@ -26,7 +28,11 @@ public:
     // width, height from the bottom left); empty means all of it.
     void swap(EGLSurface surface, std::span<const EGLint> damage = {}) const;
 
+    // Called before every swap, for what the renderer still holds.
+    void onSwap(std::function<void()> callback) { beforeSwap_ = std::move(callback); }
+
 private:
+    std::function<void()> beforeSwap_;
     void release();
 
     EGLDisplay display_ = EGL_NO_DISPLAY;

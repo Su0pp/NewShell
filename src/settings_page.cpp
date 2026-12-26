@@ -44,11 +44,11 @@ const std::vector<Group>& groups() {
     static const std::vector<Group> list = {
         {Look, "Colours", {"theme", "themeChroma"}},
         {Look, "Wallpaper", {"@wallpaper", "wallpaperPauseBattery", "wallpaperDecode", "wallpaperGif"}},
-        {BarPage, "Bar", {"showPassiveTrayItems", "volumeStep"}},
+        {BarPage, "Bar", {"showPassiveTrayItems", "privacyPill", "volumeStep"}},
         {BarPage, "Control centre", {"hubSystem", "brightnessTogether", "driveMount"}},
         {BarPage, "Dock", {"dock", "dockPreviews"}},
         {BarPage, "Desktop", {"desktopIcons", "desktopIconSize"}},
-        {LauncherPage, "Launcher", {"launcherScrollSpeed", "@shortcuts"}},
+        {LauncherPage, "Launcher", {"fileSearch", "launcherScrollSpeed", "@shortcuts"}},
         {LauncherPage, "Clipboard history", {"clipboardMaxEntries", "clipboardMaxImages", "clipboardMaxLength"}},
         {LauncherPage, "Emoji", {"emojiType", "emojiSkinTone"}},
         {Alerts, "Notifications", {"notificationSeconds", "songCard"}},

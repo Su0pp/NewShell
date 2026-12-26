@@ -278,10 +278,12 @@ std::string Icons::find(const std::string& name) {
     if (const auto known = found_.find(name); known != found_.end()) {
         if (known->second.empty() || isFile(known->second)) return known->second;
     }
-    std::string path;
-    for (const Theme* theme : chain()) {
-        path = findIn(*theme, name);
-        if (!path.empty()) break;
+    std::string path = search(name);
+    // A program installed since may have brought a folder, or a theme, that was not there.
+    if (const auto now = std::chrono::steady_clock::now(); path.empty() && now - listed_ > std::chrono::seconds(30)) {
+        themes_.clear();
+        listed_ = now;
+        path = search(name);
     }
     // Loose icons that belong to no theme.
     if (path.empty()) {
@@ -301,6 +303,13 @@ std::string Icons::find(const std::string& name) {
     // A missing icon is looked for again next time: it may get installed.
     if (!path.empty() && found_.size() < 512) found_[name] = path;
     return path;
+}
+
+std::string Icons::search(const std::string& name) {
+    if (themes_.empty()) listed_ = std::chrono::steady_clock::now();
+    for (const Theme* theme : chain())
+        if (std::string path = findIn(*theme, name); !path.empty()) return path;
+    return "";
 }
 
 std::vector<const Icons::Theme*> Icons::chain() {
@@ -381,13 +390,16 @@ const Icons::Theme& Icons::load(const std::string& name) {
         theme.directories.push_back(std::move(directory));
     }
     g_key_file_free(index);
+    listFolders(theme);
     return theme;
 }
 
-// The file of the size nearest to the wanted one.
-std::string Icons::findIn(const Theme& theme, const std::string& name) const {
-    std::string best;
-    int bestScore = INT_MAX;
+// Most of the folders a theme names are not there in most of the places it may be in. Asking for every
+// icon in each of them would be thousands of questions to the file system, so that is asked once.
+void Icons::listFolders(Theme& theme) const {
+    std::vector<std::pair<int, const Directory*>> order;
+    order.reserve(theme.directories.size());
+    const int wanted = size_ / 2;  // at 2x scale
     for (const Directory& directory : theme.directories) {
         int low = directory.size, high = directory.size;
         if (directory.type == Directory::Type::Scalable) {
@@ -397,22 +409,30 @@ std::string Icons::findIn(const Theme& theme, const std::string& name) const {
             low -= directory.threshold;
             high += directory.threshold;
         }
-        const int distance = std::max({0, low - lookupSize, lookupSize - high});
+        const int distance = std::max({0, low - wanted, wanted - high});
         // Of two equally far, the larger one scales better.
-        const int score = 2 * distance + (high < lookupSize ? 1 : 0);
-        if (score >= bestScore) continue;
-        for (const std::string& root : theme.roots) {
-            for (const char* extension : extensions) {
-                const std::string path = root + "/" + directory.path + "/" + name + extension;
-                if (score < bestScore && isFile(path)) {
-                    best = path;
-                    bestScore = score;
-                }
-            }
-        }
-        if (bestScore == 0) break;
+        order.emplace_back(2 * distance + (high < wanted ? 1 : 0), &directory);
     }
-    return best;
+    std::ranges::stable_sort(order, {}, [](const auto& entry) { return entry.first; });
+    theme.folders.clear();
+    for (const auto& [score, directory] : order) {
+        for (const std::string& root : theme.roots) {
+            std::string folder = root + "/" + directory->path + "/";
+            struct stat info{};
+            if (stat(folder.c_str(), &info) == 0 && S_ISDIR(info.st_mode)) theme.folders.push_back(std::move(folder));
+        }
+    }
+}
+
+// The file of the size nearest to the wanted one.
+std::string Icons::findIn(const Theme& theme, const std::string& name) const {
+    for (const std::string& folder : theme.folders) {
+        for (const char* extension : extensions) {
+            std::string path = folder + name + extension;
+            if (isFile(path)) return path;
+        }
+    }
+    return "";
 }
 
 std::shared_ptr<Image> iconFromBytes(const std::vector<unsigned char>& bytes, bool svg) {

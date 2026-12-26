@@ -219,6 +219,10 @@ void Bar::draw() {
     const bool agendaOpen = calendarOpen && ui_.agenda() > 0.001f;
     const std::vector<std::vector<int>>* marks =
         calendarOpen ? &app_.agenda()->marks(calendar::month(Clock::today(), ui_.monthOffset()).weeks[0].days[0].date) : nullptr;
+    const auto measured = [&](BarState::InUse use) {
+        if (use.shown) use.width = app_.renderer().textWidth(use.names, privacyStyle());
+        return use;
+    };
     const BarState state{.time = Clock::format(theme::clockFormat),
                          .weekday = Clock::format(theme::weekdayFormat),
                          .date = Clock::format(theme::dateFormat),
@@ -232,6 +236,8 @@ void Bar::draw() {
                          .unread = app_.notifications() ? static_cast<int>(app_.notifications()->list().size()) : 0,
                          .dnd = app_.dnd(),
                          .recording = app_.recordingSeconds(),
+                         .microphone = measured(app_.microphone()),
+                         .camera = measured(app_.camera()),
                          .scrub = ui_.scrubbing() ? seekFraction() : std::nullopt,
                          .levels = app_.levels(),
                          .audio = &audio,

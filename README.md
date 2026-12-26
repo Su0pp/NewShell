@@ -9,18 +9,20 @@ floating pills, spring motion and shapes that morph into one another.
 It is one program that replaces a bar, a notification daemon, a launcher, a lock screen, a wallpaper
 picker, a screenshot tool and a handful of small helpers.
 
-![The desktop with the bar](docs/screenshots/desktop.webp)
+![The desktop with the bar, icons and dock](docs/screenshots/desktop.webp)
 
 | | |
 |---|---|
-| ![Control centre](docs/screenshots/control-center.webp) | ![Lock screen](docs/screenshots/lock-screen.webp) |
-| Control centre | Lock screen |
-| ![Calendar and weather](docs/screenshots/calendar-weather.webp) | ![Media popup](docs/screenshots/media-popup.webp) |
-| Calendar and weather | Media popup |
-| ![Launcher](docs/screenshots/launcher.webp) | ![Screenshot tool](docs/screenshots/screenshot-tool.webp) |
-| Launcher | Screenshot tool |
-| ![Recording](docs/screenshots/recording.webp) | |
-| Recording | |
+| ![Overview](docs/screenshots/overview.webp) | ![Control centre](docs/screenshots/control-center.webp) |
+| Overview | Control centre |
+| ![Launcher](docs/screenshots/launcher.webp) | ![Media popup](docs/screenshots/media-popup.webp) |
+| Launcher | Media popup |
+| ![Lock screen](docs/screenshots/lock-screen.webp) | ![Login screen](docs/screenshots/login-screen.webp) |
+| Lock screen | Login screen |
+| ![Screenshot tool](docs/screenshots/screenshot-tool.webp) | ![Recording](docs/screenshots/recording.webp) |
+| Screenshot tool | Recording |
+| ![Calendar and weather](docs/screenshots/calendar-weather.webp) |  |
+| Calendar and weather |  |
 
 ## Features
 
@@ -29,6 +31,7 @@ picker, a screenshot tool and a handful of small helpers.
   into a calendar, a media pill with cover, controls, a [cava](https://github.com/karlstav/cava)
   visualizer and an optional synced-lyrics line.
 - System tray (StatusNotifierItem, with menus), volume, battery, and a red timer while recording.
+- A mark while an app listens to a microphone or has a camera open. Pointing at it shows which.
 - Top or bottom of the screen, one bar per monitor, fractional scaling, monitor hotplug.
 
 **Popups**
@@ -72,8 +75,12 @@ picker, a screenshot tool and a handful of small helpers.
 - A right click has a menu: new folder, paste, sorting, wallpaper and settings.
 
 **Launcher**
-- Apps from `.desktop` files, ranked by use, with favourites and hidden apps.
+- Apps from `.desktop` files, ranked by use, with favourites and hidden apps. A right click pins one to the dock or puts
+  it on the desktop, and takes it off again.
 - Calculator and unit converter, open windows, quick actions and web search.
+- Files and folders in your home folder, by any part of their names (`:files` lists more). Enter opens one, Ctrl+Enter
+  its folder. Hidden folders and what programs generate (`node_modules` and the like) are left out, and nothing is
+  indexed while you are not searching.
 - An emoji and symbol picker: search by name or keyword, recent picks first, a skin tone setting, and
   arrows, maths, currency, Greek letters and other symbols alongside the emoji. A pick is copied and typed
   into the window you were in.
@@ -110,7 +117,8 @@ picker, a screenshot tool and a handful of small helpers.
   (pen, arrow, box, highlight, and blur and pixelate brushes for hiding things, each in four widths, in six
   colours including black) and
   text recognition (tesseract).
-- Screen recording through wf-recorder, wl-screenrec or gpu-screen-recorder, with system sound and mic.
+- Screen recording through wf-recorder, wl-screenrec or gpu-screen-recorder, with system sound and mic. The same bar
+  ends a recording that is running.
 
 **Screen sharing**
 - The dialog that asks what an app may see: windows and workspaces with live previews, screens, or an area you draw. For
@@ -587,6 +595,7 @@ Coming from **shell-new**, the old name: its folders are moved to the `newshell`
 | `src/links.*`, `src/drives.*`, `src/ddc.*`, `src/picker.*` | cables and VPNs, USB drives, monitor brightness, the colour picker |
 | `src/polkit.*`, `src/prompt.*`, `src/idle.*` | password prompts, and what happens when nobody is there |
 | `src/bar.*`, `src/panel.*`, `src/launcher.*`, `src/lock.*`, `src/overview.*`, `src/switcher.*` | the shell's surfaces |
+| `src/files.*`, `src/camera.*` | the launcher's file search, and who has a camera open |
 | `src/greeter*.*` | the login screen, and its setup |
 | `src/share.*` | what an app may see of the screen, asked by the desktop portal |
 | `src/agenda.*`, `src/ical.*`, `src/when.*` | calendars: fetching and reminders, iCalendar files, and events written as text |

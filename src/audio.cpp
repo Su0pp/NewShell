@@ -4,6 +4,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <string_view>
@@ -126,6 +127,7 @@ void Audio::disconnect() {
     outputs_.clear();
     inputs_.clear();
     apps_.clear();
+    listeners_.clear();
     for (DefaultDevice* device : {&output_, &input_}) {
         if (device->request.running) {
             pa_operation_cancel(device->request.running);
@@ -192,6 +194,13 @@ AudioState Audio::snapshot() const {
     }
     for (const auto& [index, node] : apps_) {
         state.apps.push_back({index, node->label, levelOf(node->volume), node->muted, node->icon, node->binary, node->pid, node->application});
+    }
+    for (const auto& [index, listener] : listeners_) {
+        // Only microphones are among the inputs: what records the sound of the speakers is no listener.
+        const auto source = inputs_.find(listener.source);
+        if (listener.paused || source == inputs_.end()) continue;
+        state.listeners.push_back(listener.who);
+        state.listeners.back().muted = source->second->muted;
     }
     state.defaultOutput = output_.name;
     state.defaultInput = input_.name;
@@ -380,12 +389,13 @@ void Audio::onContext(pa_context* context, void* data) {
     pa_context_set_subscribe_callback(context, onEvent, data);
     const auto mask = static_cast<pa_subscription_mask_t>(
         PA_SUBSCRIPTION_MASK_SINK | PA_SUBSCRIPTION_MASK_SOURCE |
-        PA_SUBSCRIPTION_MASK_SINK_INPUT | PA_SUBSCRIPTION_MASK_SERVER);
+        PA_SUBSCRIPTION_MASK_SINK_INPUT | PA_SUBSCRIPTION_MASK_SOURCE_OUTPUT | PA_SUBSCRIPTION_MASK_SERVER);
     forget(pa_context_subscribe(context, mask, nullptr, nullptr));
     forget(pa_context_get_server_info(context, onServer, data));
     forget(pa_context_get_sink_info_list(context, onSink, data));
     forget(pa_context_get_source_info_list(context, onSource, data));
     forget(pa_context_get_sink_input_info_list(context, onStream, data));
+    forget(pa_context_get_source_output_info_list(context, onListener, data));
     audio.notify();
 }
 
@@ -398,6 +408,11 @@ void Audio::onEvent(pa_context* context, pa_subscription_event_type_t event, std
 
     if (facility == PA_SUBSCRIPTION_EVENT_SERVER) {
         forget(pa_context_get_server_info(context, onServer, data));
+        return;
+    }
+    if (facility == PA_SUBSCRIPTION_EVENT_SOURCE_OUTPUT) {
+        if (!removed) forget(pa_context_get_source_output_info(context, index, onListener, data));
+        else if (audio.listeners_.erase(index)) audio.notify();
         return;
     }
     AudioTarget::Kind kind;
@@ -498,6 +513,29 @@ void Audio::onStream(pa_context* context, const pa_sink_input_info* info, int en
         if (pa_cvolume_max(&info->volume) > PA_VOLUME_MUTED) node.balance = info->volume;
     }
     if (!node.muteRequest.running) node.muted = info->mute != 0;
+    audio.notify();
+}
+
+// What records. Level meters and sound effects have the microphone open all the time without anyone listening.
+void Audio::onListener(pa_context*, const pa_source_output_info* info, int end, void* data) {
+    if (end != 0 || !info) return;
+    auto& audio = *static_cast<Audio*>(data);
+    const auto take = [&](const char* name) -> std::string {
+        const char* value = pa_proplist_gets(info->proplist, name);
+        return value ? value : "";
+    };
+    Listener listener{{take(PA_PROP_APPLICATION_NAME), take(PA_PROP_APPLICATION_PROCESS_BINARY), take(PA_PROP_APPLICATION_ID), false}, info->source, info->corked != 0};
+    std::string all = listener.who.application + " " + listener.who.binary + " " + listener.who.id;
+    for (char& c : all) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    const bool meter = info->resample_method && std::string_view(info->resample_method) == "peaks";
+    bool helper = false;
+    for (const char* name : {"easyeffects", "easy effects", "noisetorch", "pavucontrol", "volume control", "pwvucontrol"}) helper |= all.find(name) != std::string::npos;
+    if (meter || helper) {
+        if (audio.listeners_.erase(info->index)) audio.notify();
+        return;
+    }
+    if (listener.who.application.empty() && info->name) listener.who.application = info->name;
+    audio.listeners_[info->index] = std::move(listener);
     audio.notify();
 }
 

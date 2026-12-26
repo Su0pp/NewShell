@@ -366,7 +366,7 @@ void Interaction::setMediaPresent(bool present) {
 
 void Interaction::updateTargets() {
     // Make sure the controls in use have springs, then aim all of them.
-    if (isClickable(hovered_)) buttons_[hovered_];
+    if (isClickable(hovered_) || hovered_.kind == ControlKind::Privacy) buttons_[hovered_];
     for (auto& [control, button] : buttons_) {
         const bool over = control == hovered_;
         button.hover.setTarget(over ? 1.0f : 0.0f);
