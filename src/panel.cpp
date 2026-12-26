@@ -171,7 +171,7 @@ bool Panel::closedByClickRecently() const {
 }
 
 bool Panel::showsProgress() const {
-    return open_ && !onBluetoothPage_ && !onWifiPage_ && scene_.hits.size() > 0 && app_.media() &&
+    return open_ && !onBluetoothPage_ && !onWifiPage_ && !onPhonePage_ && scene_.hits.size() > 0 && app_.media() &&
            app_.media()->playing();
 }
 
@@ -183,7 +183,12 @@ void Panel::closePower() {
 void Panel::showPage(Page page) {
     onBluetoothPage_ = page == Page::Bluetooth;
     onWifiPage_ = page == Page::Wifi;
-    if (page != Page::Main) subpageIsWifi_ = onWifiPage_;
+    onPhonePage_ = page == Page::Phone;
+    phoneAsked_.clear();
+    if (page != Page::Main) {
+        subpageIsWifi_ = onWifiPage_;
+        subpageIsPhone_ = onPhonePage_;
+    }
     page_.setTarget(page == Page::Main ? 0.0f : 1.0f);
     bluetoothScroll_ = 0;
     wifiScroll_ = 0;
@@ -446,6 +451,9 @@ HubState Panel::gather() {
     }
     state.wifiScroll = wifiScroll_;
     state.wifiPage = subpageIsWifi_;
+    state.phonePage = subpageIsPhone_;
+    if (const Phone* phone = app_.phone()) state.phone = phone->state();
+    state.phoneAsked = phoneAsked_;
     state.prompt = promptView();
     state.night = app_.night().on();
     state.dnd = app_.dnd();
@@ -725,6 +733,32 @@ void Panel::dragSlider() {
 
 void Panel::setBrightness(float value) { app_.setBrightness(outputName_, value); }
 
+void Panel::phoneAction(const std::string& id) {
+    Phone* phone = app_.phone();
+    const std::size_t colon = id.find(':');
+    if (!phone || colon == std::string::npos) return;
+    const std::string verb = id.substr(0, colon), device = id.substr(colon + 1);
+    const std::string asked = std::exchange(phoneAsked_, "");
+    if (verb == "pair") phone->pair(device);
+    if (verb == "accept") phone->accept(device);
+    if (verb == "cancel") phone->cancel(device);
+    if (verb == "ring") phone->ring(device);
+    if (verb == "clipboard") phone->sendClipboard(device);
+    if (verb == "unpair") {
+        if (asked == device) phone->unpair(device);
+        else phoneAsked_ = device;
+    }
+    // A dialog or a window comes next, and the panel would be in its way.
+    if (verb == "files") {
+        phone->chooseFiles(device);
+        close();
+    }
+    if (verb == "browse") {
+        phone->browse(device);
+        close();
+    }
+}
+
 void Panel::activate(const Control& clicked, std::optional<float> seek) {
     Bluetooth* bluetooth = app_.bluetooth();
     Media* media = app_.media();
@@ -793,6 +827,15 @@ void Panel::activate(const Control& clicked, std::optional<float> seek) {
             closePrompt();
             if (Links* links = app_.links()) links->toggle(clicked.id);
             break;
+        case ControlKind::PhoneCard:
+            showPage(Page::Phone);
+            // With something in view already it is not disturbed: announcing again makes some versions lose devices.
+            if (Phone* phone = app_.phone(); phone && phone->state().devices.empty()) phone->refresh();
+            break;
+        case ControlKind::PhoneRefresh:
+            if (Phone* phone = app_.phone()) phone->refresh();
+            break;
+        case ControlKind::PhoneAction: phoneAction(clicked.id); break;
         case ControlKind::DriveOpen:
             if (Drives* drives = app_.drives()) drives->open(clicked.id);
             break;

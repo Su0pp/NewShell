@@ -2286,6 +2286,8 @@ struct HubBuilder {
     float drivesCard(float y, float alpha, float dx);
     void bluetoothPage(float alpha, float dx);
     void wifiPage(float alpha, float dx);
+    float phoneCard(float y, float alpha, float dx);
+    void phonePage(float alpha, float dx);
     void linkRow(const Rect& rect, const LinksState::Link& link, float alpha);
     void powerMenu();
 };
@@ -2304,7 +2306,9 @@ void HubBuilder::build() {
     const float page = clamp01(hub.page);
     if (page < 0.99f) mainPage(1 - page, -hubShift * page);
     if (page > 0.01f) {
-        if (hub.wifiPage) {
+        if (hub.phonePage) {
+            phonePage(page, hubShift * (1 - page));
+        } else if (hub.wifiPage) {
             wifiPage(page, hubShift * (1 - page));
         } else {
             bluetoothPage(page, hubShift * (1 - page));
@@ -2907,6 +2911,147 @@ void HubBuilder::toastStack(const ToastState& toasts) {
 }
 
 // Sticks and memory cards: open one, or have it ready to be unplugged. Returns the height it took.
+namespace {
+
+const char* phoneGlyph(const std::string& kind) {
+    if (kind == "tablet") return "\U000F04F6";
+    if (kind == "desktop" || kind == "laptop") return "\U000F0322";
+    if (kind == "tv") return "\U000F0502";
+    return theme::glyphPhone;
+}
+
+std::string phoneStatus(const PhoneDevice& device) {
+    using Pairing = PhoneDevice::Pairing;
+    if (device.pairing == Pairing::Asks) return "Wants to pair" + (device.key.empty() ? "" : " \u00b7 " + device.key);
+    if (device.pairing == Pairing::Asked) return "Accept on the device" + (device.key.empty() ? "" : " \u00b7 " + device.key);
+    if (device.pairing == Pairing::None) return "Not paired";
+    if (!device.reachable) return "Not connected";
+    std::string status = device.battery >= 0 ? std::format("{}%{}", device.battery, device.charging ? ", charging" : "") : "Connected";
+    if (!device.network.empty()) status += " \u00b7 " + device.network;
+    return status;
+}
+
+}  // namespace
+
+// The phone on the main page: how it is doing, and what is wanted of it most.
+float HubBuilder::phoneCard(float y, float alpha, float dx) {
+    if (!hub.phone.installed) return 0;
+    const PhoneDevice* device = hub.phone.main();
+    const auto asks = std::ranges::find(hub.phone.devices, PhoneDevice::Pairing::Asks, &PhoneDevice::pairing);
+    if (asks != hub.phone.devices.end()) device = &*asks;
+    const Control card{ControlKind::PhoneCard};
+    const Rect rect = at(hubMargin, y, hubInner, hubRow, dx);
+    button(card, rect, b.pressedRadius(card, theme::shapeXl, theme::shapeSm), theme::surfaceContainerHigh, theme::onSurface, alpha);
+    const bool here = device && device->connected();
+    label(at(hubMargin + 14, y, 30, hubRow, dx), device ? phoneGlyph(device->kind) : theme::glyphPhone,
+          iconSized(here ? theme::primary : theme::onSurfaceVariant, 22), alpha);
+    struct Do {
+        const char *verb, *glyph;
+        bool can;
+    };
+    const Do all[] = {{"ring", "\U000F009E", here && device->rings}, {"files", "\U000F0552", here && device->takesFiles}, {"clipboard", "\U000F014C", here && device->takesClipboard}};
+    float x = hubMargin + hubInner - 11;
+    for (auto it = std::rbegin(all); it != std::rend(all); ++it) {
+        if (!it->can) continue;
+        x -= 38;
+        const Control act{ControlKind::PhoneAction, std::string(it->verb) + ":" + device->id};
+        const Rect r = at(x, y + 11, 38, 38, dx);
+        button(act, r, b.pressedRadius(act, 19, theme::shapeSm), theme::surfaceContainerHighest, theme::onSurface, alpha);
+        label(r, it->glyph, iconSized(theme::onSurface, 18), alpha);
+        x -= 6;
+    }
+    const float room = x - 4 - (hubMargin + 52);
+    label(at(hubMargin + 52, y + 11, room, 20, dx), device ? device->name : "Phone", text(theme::weightBold, theme::onSurface), alpha, true);
+    label(at(hubMargin + 52, y + 31, room, 18, dx), device ? phoneStatus(*device) : "Pair one with KDE Connect",
+          text(theme::weightText, theme::onSurfaceVariant, theme::textSm), alpha, true);
+    return hubRow + hubGap;
+}
+
+// Every device KDE Connect sees, with what can be done.
+void HubBuilder::phonePage(float alpha, float dx) {
+    using Pairing = PhoneDevice::Pairing;
+    const float right = hubMargin + hubInner;
+    const Control back{ControlKind::Back};
+    const Rect backRect = at(hubMargin, hubMargin, 44, 44, dx);
+    button(back, backRect, b.pressedRadius(back, 22, theme::shapeSm), theme::surfaceContainerHigh, theme::onSurface, alpha);
+    label(backRect, theme::glyphChevronLeft, iconSized(theme::onSurface, 22), alpha);
+    label(at(hubMargin + 56, hubMargin + 3, 220, 22, dx), "Phone", text(theme::weightBold, theme::onSurface, 18), alpha, true);
+    label(at(hubMargin + 56, hubMargin + 26, 220, 16, dx), hub.phone.running ? "KDE Connect" : "Starting KDE Connect\u2026",
+          text(theme::weightText, theme::onSurfaceVariant, theme::textSm), alpha, true);
+    const Control refresh{ControlKind::PhoneRefresh};
+    const Rect refreshRect = at(right - 44, hubMargin, 44, 44, dx);
+    button(refresh, refreshRect, b.pressedRadius(refresh, 22, theme::shapeSm), theme::surfaceContainerHigh, theme::onSurface, alpha);
+    label(refreshRect, "\U000F0450", iconSized(theme::onSurface, 20), alpha);
+
+    // A button with words; returns where the one left of it ends.
+    const auto chip = [&](const PhoneDevice& device, const char* verb, const std::string& words, float end, float y, float width, theme::Color color, theme::Color ink) {
+        const Control control{ControlKind::PhoneAction, std::string(verb) + ":" + device.id};
+        const Rect r = at(end - width, y, width, 32, dx);
+        button(control, r, b.pressedRadius(control, 16, theme::shapeSm), color, ink, alpha);
+        label(r, words, text(theme::weightBold, ink, theme::textSm), alpha);
+        return end - width - 8;
+    };
+    float y = hubMargin + 44 + hubGap + 4;
+    std::size_t shown = 0;
+    for (const PhoneDevice& device : hub.phone.devices) {
+        const bool here = device.connected();
+        const bool asks = device.pairing == Pairing::Asks;
+        const float tall = here || asks ? 112.0f : 64.0f;
+        if (y + tall > height - hubMargin - 24) break;
+        ++shown;
+        const theme::Color color = asks ? theme::primaryContainer : here ? theme::secondaryContainer : theme::surfaceContainerHigh;
+        const theme::Color ink = asks ? theme::onPrimaryContainer : here ? theme::onSecondaryContainer : theme::onSurface;
+        shape(at(hubMargin, y, hubInner, tall, dx), theme::shapeXl, faded(color, alpha));
+        label(at(hubMargin + 14, y, 30, 64, dx), phoneGlyph(device.kind), iconSized(ink, 22), alpha);
+        float end = right - 12;
+        if (device.pairing == Pairing::None) end = chip(device, "pair", "Pair", end, y + 16, 64, theme::primary, theme::onPrimary);
+        else if (device.pairing == Pairing::Asked) end = chip(device, "cancel", "Cancel", end, y + 16, 72, theme::surfaceContainerHighest, theme::onSurface);
+        else if (device.pairing == Pairing::Paired) {
+            const bool sure = hub.phoneAsked == device.id;
+            end = chip(device, "unpair", sure ? "Really?" : "Unpair", end, y + 16, 72, sure ? theme::errorContainer : faded(ink, 0.12f), sure ? theme::onErrorContainer : ink);
+        }
+        const float room = end - (hubMargin + 52);
+        label(at(hubMargin + 52, y + 13, room, 20, dx), device.name, text(theme::weightBold, ink), alpha, true);
+        label(at(hubMargin + 52, y + 33, room, 18, dx), phoneStatus(device), text(theme::weightText, ink, theme::textSm), alpha * 0.8f, true);
+        if (asks) {
+            end = chip(device, "accept", "Pair", right - 12, y + 68, 84, theme::primary, theme::onPrimary);
+            chip(device, "cancel", "Refuse", end, y + 68, 84, faded(ink, 0.12f), ink);
+        } else if (here) {
+            struct Do {
+                const char *verb, *glyph, *words;
+                bool can;
+                float share;  // of the row; the words are not equally long
+            };
+            const Do all[] = {{"ring", "\U000F009E", "Ring", device.rings, 0.215f}, {"files", "\U000F0552", "Send", device.takesFiles, 0.225f},
+                              {"clipboard", "\U000F014C", "Clipboard", device.takesClipboard, 0.3f}, {"browse", glyphOpenFolder, "Browse", device.browses, 0.26f}};
+            float x = hubMargin + 12;
+            for (int i = 0; i < 4; ++i) {
+                const Do& one = all[i];
+                const float width = (hubInner - 24 - 3 * 6) * one.share;
+                const Rect r = at(x, y + 66, width, 34, dx);
+                x += width + 6;
+                const Control control{ControlKind::PhoneAction, std::string(one.verb) + ":" + device.id};
+                const float dim = one.can ? 1.0f : 0.4f;
+                if (one.can) button(control, r, b.pressedRadius(control, 17, theme::shapeSm), faded(ink, 0.12f), ink, alpha);
+                else shape(r, 17, faded(ink, 0.06f * alpha));
+                label({r.x + 7, r.y, 17, r.height}, one.glyph, iconSized(ink, 15), alpha * dim);
+                label({r.x + 26, r.y, r.width - 26, r.height}, one.words, text(theme::weightText, ink, theme::textSm), alpha * dim, true);
+            }
+        }
+        y += tall + 6;
+    }
+    const std::size_t more = hub.phone.devices.size() - shown;
+    if (more > 0) {
+        label(at(hubMargin, y + 4, hubInner, 18, dx), "and " + std::to_string(more) + " more", text(theme::weightText, theme::onSurfaceVariant, theme::textSm), alpha);
+    } else if (hub.phone.devices.empty()) {
+        const float middle = height / 2;
+        label(at(hubMargin, middle - 50, hubInner, 44, dx), theme::glyphPhone, iconSized(theme::outline, 40), alpha);
+        label(at(hubMargin, middle + 2, hubInner, 20, dx), "No device found yet", text(theme::weightText, theme::onSurface), alpha);
+        label(at(hubMargin, middle + 26, hubInner, 18, dx), "Open KDE Connect on the phone, on the same network",
+              text(theme::weightText, theme::onSurfaceVariant, theme::textSm), alpha);
+    }
+}
+
 float HubBuilder::drivesCard(float y, float alpha, float dx) {
     if (hub.drives.empty()) return 0;
     constexpr float row = 52;
@@ -3005,6 +3150,7 @@ void HubBuilder::mainPage(float alpha, float dx) {
          hub.caffeineAvailable, alpha);
     y += 3 * hubTile + 3 * hubGap;
 
+    y += phoneCard(y, alpha, dx);
     if (hub.system) {
         systemCard(y, alpha, dx);
         y += systemHeight + hubGap;
@@ -4271,6 +4417,7 @@ constexpr const char* glyphRedo = "\U000F044E";
 constexpr const char* glyphUndo = "\U000F054C";
 constexpr const char* glyphDraw = "\U000F0F49";
 constexpr const char* glyphOcr = "\U000F113D";
+constexpr const char* glyphScroll = "\U000F084F";
 constexpr const char* glyphRecord = "\U000F044A";
 constexpr const char* glyphStop = "\U000F04DB";
 constexpr const char* glyphCopy = "\U000F018F";
@@ -4285,7 +4432,7 @@ struct CaptureBar {
     Rect bar{};
     Rect kind{};
     Rect mode[3]{};
-    Rect delay{}, copy{}, save{}, mark{}, ocr{}, go{}, recents{};
+    Rect delay{}, copy{}, save{}, mark{}, ocr{}, scroll{}, go{}, recents{};
     float separators[3] = {0, 0, 0};  // x of the dividers
 };
 
@@ -4293,27 +4440,30 @@ CaptureBar captureBarLayout(float width, float height, bool record) {
     constexpr float pad = 10, buttonHeight = 44, gap = 4;
     CaptureBar l;
     float x = pad;
-    l.kind = {x, 0, 120, buttonHeight};
-    x += 120 + gap + 6;
+    l.kind = {x, 0, 112, buttonHeight};
+    x += 112 + gap + 6;
     l.separators[2] = x;
     x += 10;
     for (int i = 0; i < 3; ++i) {
-        l.mode[i] = {x, 0, 104, buttonHeight};
-        x += 104 + gap;
+        l.mode[i] = {x, 0, i == 1 ? 108.0f : 98.0f, buttonHeight};
+        x += l.mode[i].width + gap;
     }
     x += 6;
     l.separators[0] = x;
     x += 10;
-    l.delay = {x, 0, 116, buttonHeight};
-    x += 116 + gap;
-    l.copy = {x, 0, 92, buttonHeight};
-    x += 92 + gap;
-    l.save = {x, 0, 92, buttonHeight};
-    x += 92 + gap;
+    l.delay = {x, 0, 108, buttonHeight};
+    x += 108 + gap;
+    const float second = record ? 92 : 82;
+    l.copy = {x, 0, second, buttonHeight};
+    x += second + gap;
+    l.save = {x, 0, second, buttonHeight};
+    x += second + gap;
     if (!record) {
-        l.mark = {x, 0, 84, buttonHeight};
-        x += 84 + gap;
-        l.ocr = {x, 0, 84, buttonHeight};
+        l.mark = {x, 0, 82, buttonHeight};
+        x += 82 + gap;
+        l.ocr = {x, 0, 80, buttonHeight};
+        x += 80 + gap;
+        l.scroll = {x, 0, 84, buttonHeight};
         x += 84 + gap;
     }
     x += 6;
@@ -4332,7 +4482,7 @@ CaptureBar captureBarLayout(float width, float height, bool record) {
         r.y = top + (captureBarHeight - buttonHeight) / 2;
     };
     for (Rect& r : l.mode) place(r);
-    for (Rect* r : {&l.kind, &l.delay, &l.copy, &l.save, &l.mark, &l.ocr, &l.go, &l.recents}) place(*r);
+    for (Rect* r : {&l.kind, &l.delay, &l.copy, &l.save, &l.mark, &l.ocr, &l.scroll, &l.go, &l.recents}) place(*r);
     l.separators[0] += left;
     l.separators[1] += left;
     l.separators[2] += left;
@@ -4624,6 +4774,7 @@ Scene layoutCapture(float width, float height, const CaptureState& state, const 
     if (!state.record) {
         chip(bar.mark, ControlKind::CaptureMark, glyphDraw, "Mark", state.markUp);
         chip(bar.ocr, ControlKind::CaptureOcr, glyphOcr, "Text", false);
+        chip(bar.scroll, ControlKind::CaptureScroll, glyphScroll, "Scroll", false);
     }
     {
         // Shot or Record: one button that shows what it is now and flips on a click.
@@ -4649,6 +4800,61 @@ Scene layoutCapture(float width, float height, const CaptureState& state, const 
                      state.recentsOpen ? theme::onSecondaryContainer : theme::onSurfaceVariant);
     b.label(bar.recents, glyphHistory,
             iconSized(state.recentsOpen ? theme::onSecondaryContainer : theme::onSurfaceVariant, 20), alpha);
+    return std::move(b.scene);
+}
+
+Scene layoutScroll(float width, float height, const ScrollState& state, const Interaction& ui) {
+    BarState dummy;
+    dummy.atBottom = false;
+    Builder b{dummy, ui, height, {}};
+    const Rect& r = state.area;
+    // The dimming and the frame keep a pixel away from the area, or they would be in its picture.
+    constexpr float away = 1, line = 2;
+    const float x0 = r.x - away, y0 = r.y - away, x1 = r.x + r.width + away, y1 = r.y + r.height + away;
+    const auto shape = [&](const Rect& rect, theme::Color color) {
+        if (rect.width > 0 && rect.height > 0) b.shapeOnScreen(rect, 0.0f, color);
+    };
+    const theme::Color dim{0, 0, 0, 0.5f};
+    shape({0, 0, width, y0}, dim);
+    shape({0, y1, width, height - y1}, dim);
+    shape({0, y0, x0, y1 - y0}, dim);
+    shape({x1, y0, width - x1, y1 - y0}, dim);
+    const theme::Color edge = state.bad ? theme::error : theme::primary;
+    shape({x0 - line, y0 - line, x1 - x0 + 2 * line, line}, edge);
+    shape({x0 - line, y1, x1 - x0 + 2 * line, line}, edge);
+    shape({x0 - line, y0, line, y1 - y0}, edge);
+    shape({x1, y0, line, y1 - y0}, edge);
+    if (state.hidden) return std::move(b.scene);
+
+    const Rect& bar = state.bar;
+    b.shapeOnScreen({bar.x - 1, bar.y - 1, bar.width + 2, bar.height + 2}, bar.height / 2 + 1, theme::outlineVariant);
+    b.shapeOnScreen(bar, bar.height / 2, theme::surface);
+    b.scene.hits.push_back({bar, {ControlKind::Panel}});
+    float end = bar.x + bar.width - 8;
+    const float top = bar.y + 8, tall = bar.height - 16;
+    const Rect leave{end - tall, top, tall, tall};
+    b.buttonOnScreen({ControlKind::ScrollCancel}, leave, tall / 2, theme::surfaceContainerHighest, theme::onSurface);
+    b.label(leave, "\U000F0156", iconSized(theme::onSurface, 18));
+    end = leave.x - 6;
+    const Rect done{end - 88, top, 88, tall};
+    b.buttonOnScreen({ControlKind::ScrollDone}, done, tall / 2, theme::primary, theme::onPrimary);
+    b.label(done, "Done", text(theme::weightBold, theme::onPrimary, 14));
+    end = done.x - 6;
+    if (state.canAuto) {
+        const Rect self{end - 88, top, 88, tall};
+        const theme::Color fill = state.running ? theme::secondaryContainer : theme::surfaceContainerHighest;
+        const theme::Color content = state.running ? theme::onSecondaryContainer : theme::onSurface;
+        b.buttonOnScreen({ControlKind::ScrollAuto}, self, tall / 2, fill, content);
+        b.label({self.x + 10, self.y, 24, self.height}, state.running ? "\U000F03E4" : "\U000F040A", iconSized(content, 18));
+        b.label({self.x + 38, self.y, self.width - 44, self.height}, state.running ? "Stop" : "Auto", text(theme::weightBold, content, 14), 1.0f, true);
+        end = self.x - 6;
+    }
+    const theme::Color ink = state.bad ? theme::error : theme::primary;
+    b.label({bar.x + 14, bar.y, 28, bar.height}, glyphScroll, iconSized(ink, 22));
+    const float left = bar.x + 52;
+    b.label({left, bar.y + 9, end - left - 4, 20}, state.words, text(theme::weightBold, state.bad ? theme::error : theme::onSurface, 13), 1.0f, true);
+    b.label({left, bar.y + 28, end - left - 4, 18}, std::format("{} \u00d7 {}", state.pictureWidth, state.pictureHeight),
+            text(theme::weightText, theme::onSurfaceVariant, theme::textSm), 1.0f, true);
     return std::move(b.scene);
 }
 

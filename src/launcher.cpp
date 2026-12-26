@@ -382,7 +382,7 @@ std::vector<Launcher::Action> Launcher::actions() const {
     const bool muted = output && output->muted;
     Media* media = app_.media();
     const bool playing = media && media->playing();
-    return {
+    std::vector<Action> all = {
         {"lock", "Lock screen", "lock screen", glyphLockClosed, false},
         {"overview", "Window overview", "overview windows workspaces expose mission control", glyphWindow, false},
         {"screenshot", "Take a screenshot", "screenshot screen capture snip region window print", "\U000F0100", false},
@@ -400,6 +400,15 @@ std::vector<Launcher::Action> Launcher::actions() const {
         {"reboot", "Restart the computer", "reboot restart computer", glyphRestart, true},
         {"poweroff", "Shut down", "shut down shutdown power off poweroff turn off", glyphPower, true},
     };
+    if (const Phone* phone = app_.phone()) {
+        for (const PhoneDevice& device : phone->state().devices) {
+            if (!device.connected()) continue;
+            if (device.rings) all.push_back({"phone:ring:" + device.id, "Ring " + device.name, "ring find my phone", "\U000F009E", false});
+            if (device.takesFiles) all.push_back({"phone:files:" + device.id, "Send files to " + device.name, "send share files phone", "\U000F0552", false});
+            if (device.takesClipboard) all.push_back({"phone:clipboard:" + device.id, "Send the clipboard to " + device.name, "send copy phone paste", "\U000F014C", false});
+        }
+    }
+    return all;
 }
 
 void Launcher::rank(const std::string& query) {
@@ -1316,6 +1325,12 @@ void Launcher::runAction(const std::string& key) {
     else if (key == "playpause") {
         if (Media* media = app_.media()) media->playPause();
     }
+    else if (key.starts_with("phone:") && app_.phone()) {
+        const std::string rest = key.substr(6), verb = rest.substr(0, rest.find(':')), device = rest.substr(rest.find(':') + 1);
+        if (verb == "ring") app_.phone()->ring(device);
+        else if (verb == "files") app_.phone()->chooseFiles(device);
+        else app_.phone()->sendClipboard(device);
+    }
     else if (key == "logout") sys::logout();
     else if (key == "reboot") sys::reboot();
     else if (key == "poweroff") sys::powerOff();
@@ -1777,6 +1792,7 @@ void Launcher::menuAct(const std::string& id) {
         }
         if (id == "filefolder") app_.openFolder(path.substr(0, std::max<std::size_t>(path.rfind('/'), 1)));
         else if (id == "copypath") launchCommand({"wl-copy", "--", path});
+        else if (id.starts_with("sendto:") && app_.phone()) app_.phone()->sendPaths(id.substr(7), {path});
         close();
         return;
     }
@@ -2144,6 +2160,9 @@ LauncherState Launcher::gather() {
         state.menu.push_back({"openfile", "Open", "\U000F03CC"});
         state.menu.push_back({"filefolder", "Open its folder", "\U000F0770"});
         state.menu.push_back({"copypath", "Copy path", glyphCopy});
+        if (const Phone* phone = app_.phone(); phone && rows_[static_cast<std::size_t>(menuRow_)].expression != "folder")
+            for (const PhoneDevice& device : phone->state().devices)
+                if (device.connected() && device.takesFiles) state.menu.push_back({"sendto:" + device.id, "Send to " + device.name, "\U000F0552"});
         state.menuX = menuAt_.x;
         state.menuY = menuAt_.y;
     } else if (menuRow_ >= 0 && menuRow_ < static_cast<int>(rows_.size())) {

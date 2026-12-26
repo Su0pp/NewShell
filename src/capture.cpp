@@ -120,6 +120,28 @@ std::shared_ptr<Image> toImage(const std::uint8_t* data, int width, int height, 
     return image;
 }
 
+bool cut(const Raw& picture, int x, int y, int width, int height, std::vector<unsigned char>& out) {
+    if (!picture.data || !supported(picture.format) || width <= 0 || height <= 0 || x < 0 || y < 0 || x + width > picture.width ||
+        y + height > picture.height || picture.stride < picture.width * 4)
+        return false;
+    out.resize(static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4);
+    unsigned char* to = out.data();
+    for (int row = 0; row < height; ++row) {
+        const int from = picture.flipped ? picture.height - 1 - (y + row) : y + row;
+        const std::uint8_t* pixel = picture.data + static_cast<std::size_t>(from) * static_cast<std::size_t>(picture.stride) + static_cast<std::size_t>(x) * 4;
+        for (int column = 0; column < width; ++column, pixel += 4, to += 4) {
+            std::uint32_t word;
+            std::copy_n(pixel, 4, reinterpret_cast<std::uint8_t*>(&word));
+            const Pixel p = decode(word, picture.format);
+            to[0] = static_cast<unsigned char>(p.r);
+            to[1] = static_cast<unsigned char>(p.g);
+            to[2] = static_cast<unsigned char>(p.b);
+            to[3] = 255;
+        }
+    }
+    return true;
+}
+
 void blur(Image& image, int radius, int passes) {
     const int width = image.size;
     const int height = image.height ? image.height : image.size;

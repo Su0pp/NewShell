@@ -33,6 +33,15 @@ std::shared_ptr<Image> toImage(const std::uint8_t* data, int width, int height, 
                                std::uint32_t format, bool flipped, int maxEdge, std::uint64_t id,
                                std::uint64_t version);
 
+// A part of a picture as it comes from the compositor, as rows of RGBA. False when the part is not all in it.
+struct Raw {
+    const std::uint8_t* data = nullptr;
+    int width = 0, height = 0, stride = 0;
+    std::uint32_t format = 0;
+    bool flipped = false;
+};
+bool cut(const Raw& picture, int x, int y, int width, int height, std::vector<unsigned char>& out);
+
 // Blurs an opaque picture: `passes` box blurs of `radius` pixels.
 void blur(Image& image, int radius, int passes);
 
@@ -176,12 +185,7 @@ private:
 class OutputCapture {
 public:
     // What arrived: null pixels when it failed.
-    struct Frame {
-        const std::uint8_t* data = nullptr;
-        int width = 0, height = 0, stride = 0;
-        std::uint32_t format = 0;
-        bool flipped = false;
-    };
+    using Frame = capture::Raw;
 
     OutputCapture(wl_shm* shm, const ShmFormats& formats, zwlr_screencopy_manager_v1* manager,
                   wl_output* output);

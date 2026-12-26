@@ -3,6 +3,7 @@
 #include <chrono>
 #include <cstdint>
 #include <functional>
+#include <future>
 #include <map>
 #include <memory>
 #include <optional>
@@ -23,6 +24,7 @@
 #include "deskfiles.hpp"
 #include "dock.hpp"
 #include "menu.hpp"
+#include "scroll.hpp"
 #include "settings_window.hpp"
 #include "share.hpp"
 #include "greeter.hpp"
@@ -42,6 +44,7 @@
 #include "words.hpp"
 #include "files.hpp"
 #include "camera.hpp"
+#include "phone.hpp"
 #include "weather.hpp"
 #include "lyrics.hpp"
 #include "wifi.hpp"
@@ -305,6 +308,7 @@ public:
     Clipboard& clipboard() { return *clipboard_; }
     Words& words() { return *words_; }
     Files& files() { return *files_; }
+    Phone* phone() const { return phone_.get(); }  // nullptr when it is switched off
     // Who listens to a microphone, and who has a camera open.
     const BarState::InUse& microphone() const { return microphone_; }
     const BarState::InUse& camera() const { return camera_; }
@@ -425,6 +429,7 @@ private:
     std::uint32_t dmabufVersion_ = 0;
     hyprland_toplevel_export_manager_v1* windowExports_ = nullptr;
     zwlr_screencopy_manager_v1* screencopy_ = nullptr;
+    zwlr_virtual_pointer_manager_v1* virtualPointers_ = nullptr;
     wl_data_device_manager* dataManager_ = nullptr;  // for pasting
     std::unique_ptr<Input> input_;  // the first seat's pointer
 
@@ -450,6 +455,9 @@ private:
     std::unique_ptr<Words> words_;
     std::unique_ptr<Files> files_;
     std::unique_ptr<Cameras> cameras_;
+    std::unique_ptr<Phone> phone_;
+    void checkPhone();
+    bool phoneTried_ = false;
     void checkInUse();
     std::vector<AudioListener> listenersSeen_;
     std::vector<Cameras::User> camerasSeen_;
@@ -509,6 +517,11 @@ private:
     std::unique_ptr<Recorder> recorder_;
     std::string ocrOut_;  // the files of the text reading in progress
     std::chrono::steady_clock::time_point ocrNext_{}, ocrDeadline_{};
+    // A screenshot of a whole page while it is being scrolled, and the writing of its file, which takes a while.
+    std::unique_ptr<ScrollCapture> scroll_;
+    std::future<shot::Saved> scrollSaved_;
+    void startScroll(const CaptureOverlay::Request& request, const std::string& output, const std::shared_ptr<const Image>& frozen);
+    void tickScroll();
     bool freezeRecord_ = false;  // the overlay opens in recording mode
     // The overview waits for a picture of the screen to blur: this is that request.
     std::unique_ptr<OutputCapture> backdropCapture_;

@@ -45,7 +45,7 @@ const std::vector<Group>& groups() {
         {Look, "Colours", {"theme", "themeChroma"}},
         {Look, "Wallpaper", {"@wallpaper", "wallpaperPauseBattery", "wallpaperDecode", "wallpaperGif"}},
         {BarPage, "Bar", {"showPassiveTrayItems", "privacyPill", "volumeStep"}},
-        {BarPage, "Control centre", {"hubSystem", "brightnessTogether", "driveMount"}},
+        {BarPage, "Control centre", {"hubSystem", "brightnessTogether", "driveMount", "phone"}},
         {BarPage, "Dock", {"dock", "dockPreviews"}},
         {BarPage, "Desktop", {"desktopIcons", "desktopIconSize"}},
         {LauncherPage, "Launcher", {"fileSearch", "launcherScrollSpeed", "@shortcuts"}},

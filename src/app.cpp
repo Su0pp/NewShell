@@ -340,6 +340,7 @@ void App::cleanup() {
     pickFrames_.clear();
     links_.reset();
     drives_.reset();
+    phone_.reset();
     ddc_.reset();
     input_.reset();
     lock_.reset();  // its surfaces use EGL; the session stays locked if we were locking
@@ -349,6 +350,7 @@ void App::cleanup() {
     switcher_.reset();  // it uses EGL too
     overview_.reset();
     capture_.reset();
+    scroll_.reset();
     freeze_.reset();
     liveShot_.reset();
     backdropCapture_.reset();
@@ -384,6 +386,7 @@ void App::cleanup() {
     if (focusGrabs_) hyprland_focus_grab_manager_v1_destroy(focusGrabs_);
     if (windowExports_) hyprland_toplevel_export_manager_v1_destroy(windowExports_);
     if (screencopy_) zwlr_screencopy_manager_v1_destroy(screencopy_);
+    if (virtualPointers_) zwlr_virtual_pointer_manager_v1_destroy(virtualPointers_);
     if (dmabufManager_) zwp_linux_dmabuf_v1_destroy(dmabufManager_);
     if (idleNotifier_) ext_idle_notifier_v1_destroy(idleNotifier_);
     if (outputPower_) zwlr_output_power_manager_v1_destroy(outputPower_);
@@ -429,6 +432,7 @@ PointerTarget* App::targetFor(const wl_surface* surface) const {
     if (switcher_ && switcher_->surface() == surface) return switcher_.get();
     if (overview_ && overview_->surface() == surface) return overview_.get();
     if (capture_ && capture_->surface() == surface) return capture_.get();
+    if (scroll_ && scroll_->surface() == surface) return scroll_.get();
     if (launcher_ && launcher_->surface() == surface) return launcher_.get();
     if (settingsWindow_ && settingsWindow_->surface() == surface) return settingsWindow_.get();
     if (toasts_ && toasts_->surface() == surface) return toasts_.get();
@@ -465,6 +469,7 @@ void App::waitForEvents() {
     syncPrompt(polkit_ && polkit_->process());
     if (links_ && links_->process() && panel_) panel_->requestRedraw();
     checkDrives();
+    checkPhone();
     tickPicker();
     flushBacklight();
     bool arrived = media_ && media_->process();
@@ -545,6 +550,7 @@ void App::waitForEvents() {
         {agenda_ ? agenda_->fd() : -1, POLLIN, 0},
         {files_ ? files_->fd() : -1, POLLIN, 0},
         {cameras_ ? cameras_->fd() : -1, POLLIN, 0},
+        {phone_ ? phone_->fd() : -1, phone_ ? phone_->events() : short{0}, 0},
     };
 
     // Without a deadline the process sleeps until something happens.
@@ -600,7 +606,7 @@ void App::waitForEvents() {
         if (wait >= 0) glideWait = glideWait < 0 ? wait : std::min(glideWait, wait);
     }
     for (const int wait :
-         {cava_.timeout(), audio_->timeout(), trayWait, bluetoothWait, notificationWait, songWait, wifiWait, repeatWait, lyricsWait, glideWait, clipboardWait, blinkWait, osdWait, ledWait, sunWait, powerWait, systemWait, themeWait, trimWait, overviewWait, weatherWait, polkitWait, idleWait, linksWait, drivesWait, brightnessWait(), shareWait(), iconWait(), agenda_ ? agenda_->timeout() : -1, gameHold_.timeout(), desktopWait(), displays_ ? displays_->timeout() : -1, configAt_ ? 50 : -1, settingsWindow_ ? settingsWindow_->blinkWait() : -1}) {
+         {cava_.timeout(), audio_->timeout(), trayWait, bluetoothWait, notificationWait, songWait, wifiWait, repeatWait, lyricsWait, glideWait, clipboardWait, blinkWait, osdWait, ledWait, sunWait, powerWait, systemWait, themeWait, trimWait, overviewWait, weatherWait, polkitWait, idleWait, linksWait, drivesWait, brightnessWait(), phone_ ? phone_->timeout() : -1, shareWait(), iconWait(), agenda_ ? agenda_->timeout() : -1, gameHold_.timeout(), desktopWait(), displays_ ? displays_->timeout() : -1, configAt_ ? 50 : -1, settingsWindow_ ? settingsWindow_->blinkWait() : -1}) {
         if (wait >= 0) timeout = timeout < 0 ? wait : std::min(timeout, wait);
     }
     if (progressMoving()) {
@@ -824,7 +830,7 @@ void App::waitForEvents() {
     if (song_ && song_->finished()) song_.reset();
     // When the last popup is gone, what it used (pictures, text, lists) is given back to the system a moment later:
     // the allocator keeps freed memory otherwise, and the shell would stay as big as its busiest moment.
-    const bool popups = panel_ || settingsWindow_ || switcher_ || launcher_ || overview_ || capture_ || share_ || (windowCapture_ && !windowCapture_->idle()) || backdropCapture_;
+    const bool popups = panel_ || settingsWindow_ || switcher_ || launcher_ || overview_ || capture_ || scroll_ || share_ || (windowCapture_ && !windowCapture_->idle()) || backdropCapture_;
     if (popups) {
         popupsWere_ = true;
         trimAt_.reset();
@@ -1139,6 +1145,14 @@ PowerState App::powerView() {
             }
         }
     }
+    // A phone alone does not make a battery button for a computer that has none.
+    if (phone_ && (view.available || !view.devices.empty())) {
+        for (const PhoneDevice& device : phone_->state().devices) {
+            if (!device.connected() || device.battery < 0) continue;
+            const bool known = std::ranges::any_of(view.devices, [&](const Peripheral& other) { return other.name == device.name; });
+            if (!known) view.devices.push_back({"phone:" + device.id, device.name, "phone", device.battery, device.charging});
+        }
+    }
     std::ranges::sort(view.devices, [](const Peripheral& a, const Peripheral& b) { return a.name < b.name; });
     return view;
 }
@@ -1358,6 +1372,25 @@ void App::stepBrightness(int direction) {
 }
 
 // ---- Drives -----------------------------------------------------------------------------------
+
+void App::checkPhone() {
+    if (Settings::get().phone() != (phone_ != nullptr) && !phoneTried_) {
+        phoneTried_ = Settings::get().phone();  // without a session bus there is no point in trying again
+        phone_ = phoneTried_ ? Phone::connect() : nullptr;
+        redrawAll();
+        if (panel_) panel_->requestRedraw();
+    }
+    if (!Settings::get().phone()) phoneTried_ = false;
+    if (!phone_) return;
+    if (phone_->process()) {
+        redrawAll();  // its battery
+        if (panel_) panel_->requestRedraw();
+    }
+    for (const Phone::Event& event : phone_->take()) {
+        if (!event.folder.empty()) openFolder(event.folder);
+        else showOsd({OsdEvent::Kind::Card, theme::glyphPhone, event.title, event.detail, 0, false, !event.bad});
+    }
+}
 
 void App::checkDrives() {
     if (!drives_) return;
@@ -1635,6 +1668,10 @@ std::optional<int> App::recordingSeconds() const {
 }
 
 void App::openCapture(bool record) {
+    if (scroll_) {
+        scroll_->finish();  // the key again: that was the end of the page
+        return;
+    }
     if (capture_ && capture_->isOpen()) {
         capture_->close();  // the key again: a change of mind
         return;
@@ -1791,7 +1828,50 @@ void App::tickOcr() {
     else showOsd({OsdEvent::Kind::Card, "\U000F113D", "Text copied", first, 0, false, true});
 }
 
+void App::startScroll(const CaptureOverlay::Request& request, const std::string& output, const std::shared_ptr<const Image>& frozen) {
+    wl_output* handle = nullptr;
+    for (const auto& one : outputs_)
+        if (one->name == output) handle = one->handle;
+    if (!handle || !frozen || frozen->pixels.empty() || request.surfaceWidth <= 0) return;
+    if (scrollSaved_.valid()) {
+        showOsd({OsdEvent::Kind::Card, "\U000F0100", "The last one is still being saved", "", 0, false, false});
+        return;
+    }
+    ScrollCapture::Request wanted;
+    wanted.area = request.area;
+    wanted.surfaceWidth = request.surfaceWidth;
+    wanted.surfaceHeight = request.surfaceHeight;
+    wanted.copy = request.copy;
+    wanted.save = request.save;
+    scroll_ = std::make_unique<ScrollCapture>(
+        *this, handle, output, wanted, *frozen,
+        [this, handle] { return std::make_unique<OutputCapture>(shm_, shmFormats_, screencopy_, handle); }, virtualPointers_);
+}
+
+void App::tickScroll() {
+    if (scroll_) {
+        scroll_->tick();
+        if (scroll_->cancelled()) {
+            scroll_.reset();
+        } else if (scroll_->done()) {
+            const std::shared_ptr<Image> picture = scroll_->take();
+            const bool copy = scroll_->request().copy, save = scroll_->request().save;
+            scroll_.reset();
+            // A long page takes seconds to pack, and the shell goes on meanwhile.
+            scrollSaved_ = std::async(std::launch::async, [picture, copy, save] {
+                return shot::write(*picture, 0, 0, picture->size, picture->height ? picture->height : picture->size, copy, save);
+            });
+            showOsd({OsdEvent::Kind::Card, "\U000F0100", "Saving the page", std::format("{} \u00d7 {}", picture->size, picture->height ? picture->height : picture->size), 0, false, true});
+        }
+    }
+    if (scrollSaved_.valid() && scrollSaved_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) announceShot(scrollSaved_.get());
+}
+
 void App::carryOutShot(const CaptureOverlay::Request& request, const std::shared_ptr<const Image>& frozen) {
+    if (request.scroll) {
+        startScroll(request, capture_ ? capture_->outputName() : freezeOutput_, frozen);
+        return;
+    }
     if (request.record && request.delay <= 0) {
         startRecording(request, capture_ ? capture_->outputName() : freezeOutput_);
         return;
@@ -1870,6 +1950,7 @@ void App::finishLiveShot(bool ok) {
 
 void App::tickCapture() {
     tickRecorder();
+    tickScroll();
     tickOcr();
     const auto now = std::chrono::steady_clock::now();
     const auto handleOf = [&](const std::string& name) -> wl_output* {
@@ -1941,6 +2022,8 @@ int App::captureWait() const {
         if (own >= 0) wait = wait < 0 ? own : std::min(wait, own);
     }
     if (!ocrOut_.empty()) soon(ocrNext_);
+    if (scroll_) wait = wait < 0 ? scroll_->timeout() : std::min(wait, scroll_->timeout());
+    if (scrollSaved_.valid()) soon(now + std::chrono::milliseconds(50));
     if (recorder_) {
         const int own = recorder_->timeout();
         if (own >= 0) wait = wait < 0 ? own : std::min(wait, own);
@@ -2130,6 +2213,7 @@ void App::lock() {
     switcher_.reset();
     overview_.reset();
     capture_.reset();
+    scroll_.reset();
     freeze_.reset();
     freezeWaiting_ = false;
     pendingShot_.reset();
@@ -2235,6 +2319,7 @@ void App::dismissPopups() {
     if (switcher_) switcher_->dismiss();
     if (overview_) overview_->dismiss();
     if (capture_) capture_->dismiss();
+    if (scroll_ && !launcher_ && !switcher_ && !overview_ && !panel_) scroll_->cancel();
     if (panel_) panel_->dismiss();
     for (auto& output : outputs_) {
         if (output->bar) output->bar->dismiss();
@@ -2374,6 +2459,10 @@ void App::typed(const KeyPress& press) {
     }
     if (capture_ && capture_->isOpen()) {
         capture_->typed(press);
+        return;
+    }
+    if (scroll_) {
+        scroll_->typed(press);
         return;
     }
     if (panel_) {
@@ -2884,7 +2973,7 @@ void App::showSong() {
     static const bool off = std::getenv("NEWSHELL_NO_SONG_CARD") != nullptr;
     if (!Settings::get().songCard() || off) return;
     // Not over the control centre or a popup, which already show the song.
-    if (panel_ || switcher_ || launcher_ || overview_ || capture_ || backdropCapture_ || lock_) return;
+    if (panel_ || switcher_ || launcher_ || overview_ || capture_ || scroll_ || backdropCapture_ || lock_) return;
     for (const auto& output : outputs_) {
         if (output->bar && output->bar->popupOpen()) return;
     }
@@ -2935,6 +3024,8 @@ void App::onGlobal(void* data, wl_registry* registry, std::uint32_t name, const 
         app.dmabufVersion_ = std::min<std::uint32_t>(version, 4);
     } else if (iface == zwlr_screencopy_manager_v1_interface.name) {
         app.screencopy_ = static_cast<zwlr_screencopy_manager_v1*>(bind(&zwlr_screencopy_manager_v1_interface, 3));
+    } else if (iface == zwlr_virtual_pointer_manager_v1_interface.name && version >= 2) {
+        app.virtualPointers_ = static_cast<zwlr_virtual_pointer_manager_v1*>(bind(&zwlr_virtual_pointer_manager_v1_interface, 2));
     } else if (iface == ext_session_lock_manager_v1_interface.name) {
         app.sessionLocks_ = static_cast<ext_session_lock_manager_v1*>(
             bind(&ext_session_lock_manager_v1_interface, 1));
@@ -3016,6 +3107,7 @@ void App::onGlobalRemove(void* data, wl_registry*, std::uint32_t name) {
         if (app.switcher_ && app.switcher_->outputName() == output->name) app.switcher_.reset();
         if (app.overview_ && app.overview_->outputName() == output->name) app.overview_.reset();
         if (app.capture_ && app.capture_->outputName() == output->name) app.capture_.reset();
+        if (app.scroll_ && app.scroll_->outputName() == output->name) app.scroll_.reset();
         if (app.backdropCapture_ && app.backdropOutput_ == output->name) app.backdropCapture_.reset();
         if (app.launcher_ && app.launcher_->outputName() == output->name) app.launcher_.reset();
         if (app.toasts_ && app.toasts_->outputName() == output->name) app.toasts_.reset();

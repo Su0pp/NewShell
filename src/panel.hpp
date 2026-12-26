@@ -70,7 +70,7 @@ private:
     std::optional<float> sliderFraction(const Control& slider) const;
     void dragSlider();
     void setBrightness(float value);
-    enum class Page { Main, Bluetooth, Wifi };
+    enum class Page { Main, Bluetooth, Wifi, Phone };
     void showPage(Page page);
     void closePrompt();
     void syncWifi();
@@ -127,6 +127,10 @@ private:
                                  Spring{theme::springEffects}, Spring{theme::springEffects}};
     bool onBluetoothPage_ = false;
     bool onWifiPage_ = false;
+    bool onPhonePage_ = false;
+    bool subpageIsPhone_ = false;
+    std::string phoneAsked_;  // unpairing takes a second click
+    void phoneAction(const std::string& id);
     bool subpageIsWifi_ = false;  // which page the sliding one is, also on its way out
     int wifiScroll_ = 0;
     struct Prompt {

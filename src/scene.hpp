@@ -16,6 +16,7 @@
 #include "wifi.hpp"
 #include "links.hpp"
 #include "drives.hpp"
+#include "phone.hpp"
 #include "cava.hpp"
 #include "lyrics.hpp"
 #include "media.hpp"
@@ -262,6 +263,9 @@ struct HubState {
     };
     std::vector<DriveRow> drives;
     int wifiScroll = 0;  // rows scrolled past on the Wi-Fi page
+    PhoneState phone;
+    bool phonePage = false;     // the sliding page is the phones'
+    std::string phoneAsked;     // the device whose unpairing waits for a second click
     bool wifiPage = false;  // which page the sliding one is: Wi-Fi, or else Bluetooth
     WifiPrompt prompt;
     bool night = false;
@@ -509,6 +513,17 @@ constexpr float captureBarHeight = 64;
 // Where the bar sits, so the overlay can keep a drag from starting under it.
 Rect captureBarRect(float width, float height);
 Scene layoutCapture(float width, float height, const CaptureState& state, const Interaction& ui);
+
+// While a long page is being captured: the area stays open, and a bar beside it says how it goes.
+struct ScrollState {
+    Rect area{}, bar{};
+    bool hidden = false;  // only the dimming is left
+    std::string words;
+    bool bad = false;
+    int pictureWidth = 0, pictureHeight = 0;
+    bool canAuto = false, running = false;
+};
+Scene layoutScroll(float width, float height, const ScrollState& state, const Interaction& ui);
 
 // The launcher: a search bar over a scrolling list of apps, windows, actions and answers.
 struct LauncherRow {

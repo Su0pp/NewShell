@@ -79,6 +79,7 @@ private:
     void openChosen();
     void trashChosen();
     void copyChosen(bool asText);
+    void sendChosen(const std::string& device);
     void wantKeyboard();
     void menuFor(const std::string& name, float x, float y);
     void menuForGround(float x, float y);

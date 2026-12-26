@@ -722,7 +722,7 @@ void CaptureOverlay::say(const std::string& note) {
 
 bool CaptureOverlay::stops() const { return record_ && app_.recording(); }
 
-void CaptureOverlay::go(bool ocr) {
+void CaptureOverlay::go(bool ocr, bool scroll) {
     if (!open_) return;
     if (stops()) {
         // There is one recording at a time, so no area is needed.
@@ -746,6 +746,7 @@ void CaptureOverlay::go(bool ocr) {
     request.audioMic = audioMic_;
     request.marks = marks_;
     request.ocr = ocr;
+    request.scroll = scroll;
     request_ = request;
     close();
 }
@@ -877,6 +878,7 @@ void CaptureOverlay::activate(const Control& clicked) {
         case ControlKind::CaptureKind: toggleKind(); break;
         case ControlKind::CaptureMark: toggleMark(); break;
         case ControlKind::CaptureOcr: go(true); break;
+        case ControlKind::CaptureScroll: go(false, true); break;
         case ControlKind::MarkTool:
             chooseTool(clicked.id == "arrow"       ? CaptureMark::Arrow
                        : clicked.id == "box"       ? CaptureMark::Box
@@ -955,6 +957,7 @@ void CaptureOverlay::typed(const KeyPress& press) {
             else if (press.text == "r" || press.text == "R") toggleKind();
             else if (press.text == "m" || press.text == "M") toggleMark();
             else if (press.text == "t" || press.text == "T") go(true);
+            else if (!record_ && (press.text == "s" || press.text == "S")) go(false, true);
             else if (press.text == "u" || press.text == "U" || press.text == "z" || press.text == "Z") undoMark();
             else if (markUp_ && (press.text == "p" || press.text == "P")) chooseTool(CaptureMark::Pen);
             else if (markUp_ && (press.text == "a" || press.text == "A")) chooseTool(CaptureMark::Arrow);

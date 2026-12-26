@@ -54,6 +54,9 @@ picker, a screenshot tool and a handful of small helpers.
 - Wi-Fi through NetworkManager: scanning, connecting, passwords, forgetting networks. Cables and VPNs are on the same page.
 - USB sticks and memory cards: open them, and eject them safely. A notification appears when one is plugged in.
 - Bluetooth through BlueZ: scanning, pairing (including PIN, passkey and code confirmation), battery levels.
+- Your phone through [KDE Connect](https://kdeconnect.kde.org): its battery and network, ringing it, sending it files and the
+  clipboard, and opening its storage in the file manager. Its notifications come with the others. Files can also be sent from
+  the launcher and the desktop.
 - A system monitor card (CPU, memory and GPU load and temperature, with graphs).
 - A player card and the notification list.
 
@@ -117,6 +120,7 @@ picker, a screenshot tool and a handful of small helpers.
   (pen, arrow, box, highlight, and blur and pixelate brushes for hiding things, each in four widths, in six
   colours including black) and
   text recognition (tesseract).
+- Whole pages: scroll an area by hand, or let it scroll by itself, and everything that passes becomes one tall picture.
 - Screen recording through wf-recorder, wl-screenrec or gpu-screen-recorder, with system sound and mic. The same bar
   ends a recording that is running.
 
@@ -166,7 +170,8 @@ sudo pacman -S --needed git base-devel meson ninja wayland wayland-protocols lib
     ttf-jetbrains-mono-nerd noto-fonts-emoji \
     pipewire-pulse networkmanager bluez power-profiles-daemon udisks2 polkit greetd \
     cava wl-clipboard xdg-utils wtype brightnessctl ddcutil awww ffmpeg \
-    gpu-screen-recorder tesseract tesseract-data-eng words
+    gpu-screen-recorder tesseract tesseract-data-eng words \
+    kdeconnect sshfs xdg-desktop-portal-gtk
 ```
 
 Then the programs for your compositor:
@@ -222,6 +227,9 @@ Everything here is optional; a feature whose program is missing is hidden or say
 | `hyprsunset` (Hyprland) or `gammastep` (niri) | night mode |
 | `wf-recorder`, `wl-screenrec` or `gpu-screen-recorder` | screen recording |
 | `tesseract` and its language data | reading text from screenshots |
+| `kdeconnect` | the phone card and page (see [Phone](#phone)) |
+| `sshfs` | opening the phone's storage |
+| `xdg-desktop-portal-gtk`, or another portal with a file dialog | choosing the files to send to the phone |
 | `words` | dictionary for the launcher's word tools |
 | `polkit` | password prompts |
 | `greetd` | the login screen |
@@ -371,6 +379,30 @@ iCalendar file.
   that covers CalDAV accounts.
 
 Reminders come when the event says so, and otherwise 10 minutes before it (*Settings → Calendar*).
+
+### Screenshots of whole pages
+
+Open the screenshot overlay, choose an area or a window, and press *Scroll* (or S) instead of *Capture*. Leave out what does
+not scroll, such as a browser's toolbar, when you do not want it in the picture. Then either
+
+- scroll down in the area as you always do, and press *Done*, or the screenshot key again, at the end, or
+- press *Auto*: it turns the wheel until the page ends, and saves by itself. Moving the pointer out of the area pauses it.
+
+When the frame turns red, it moved too far at once: scroll back until it is blue again, and go on. Headers and buttons that
+stay in place appear once. A page can be up to 32,000 pixels tall, or less when it is very wide.
+
+### Phone
+
+Install KDE Connect here and on the phone, with both on the same network. Open the phone card in the control centre,
+press *Pair*, and accept on the phone after comparing the code. The other way round works too.
+
+- If the phone does not show up, a firewall may be in the way. KDE Connect uses the ports 1714 to 1764, TCP and UDP: with
+  ufw `sudo ufw allow 1714:1764/tcp` and `sudo ufw allow 1714:1764/udp`, with firewalld
+  `sudo firewall-cmd --permanent --add-service=kdeconnect` and `sudo firewall-cmd --reload`.
+- What the phone shares is chosen in its own app: notifications, storage and the rest each need a permission there.
+- `kdeconnect-app` has the settings of KDE Connect itself, such as where received files go.
+- The shell starts KDE Connect when something is paired, or when the phone page is opened. *Settings → Control centre →
+  Phone* turns all of it off.
 
 ### Idle, locking and sleep
 
@@ -596,6 +628,8 @@ Coming from **shell-new**, the old name: its folders are moved to the `newshell`
 | `src/polkit.*`, `src/prompt.*`, `src/idle.*` | password prompts, and what happens when nobody is there |
 | `src/bar.*`, `src/panel.*`, `src/launcher.*`, `src/lock.*`, `src/overview.*`, `src/switcher.*` | the shell's surfaces |
 | `src/files.*`, `src/camera.*` | the launcher's file search, and who has a camera open |
+| `src/scroll.*`, `src/stitch.*` | screenshots of whole pages, and putting their pieces together |
+| `src/phone.*` | the phone, through KDE Connect |
 | `src/greeter*.*` | the login screen, and its setup |
 | `src/share.*` | what an app may see of the screen, asked by the desktop portal |
 | `src/agenda.*`, `src/ical.*`, `src/when.*` | calendars: fetching and reminders, iCalendar files, and events written as text |

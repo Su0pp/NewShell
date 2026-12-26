@@ -105,6 +105,7 @@ public:
         bool record = false;                 // a video of the area, not a picture
         bool audioDesktop = true, audioMic = false;
         std::vector<CaptureMark> marks;      // drawn on the picture (surface pixels)
+        bool scroll = false;                 // go on with a capture of the whole page
         bool ocr = false;                    // read the text in the area instead of keeping a picture
     };
 
@@ -167,7 +168,7 @@ private:
     // Makes `shown_` again from the frozen picture and the brush strokes.
     void repaintBrushes();
     void finishMark();
-    void go(bool ocr = false);
+    void go(bool ocr = false, bool scroll = false);
     void say(const std::string& note);
     void openRecents();
     void activate(const Control& clicked);

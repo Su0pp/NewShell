@@ -93,6 +93,9 @@ enum class ControlKind {
     WifiCancel,
     NetLink,  // a cable or a VPN: connects or disconnects it
     DriveOpen,
+    PhoneCard,     // opens the page of phones
+    PhoneRefresh,
+    PhoneAction,   // "verb:device"
     DriveEject,
     Shuffle,
     Repeat,
@@ -128,6 +131,10 @@ enum class ControlKind {
     CaptureKind,
     CaptureMark,
     CaptureOcr,
+    CaptureScroll,
+    ScrollAuto,  // while a long page is being captured
+    ScrollDone,
+    ScrollCancel,
     MarkTool,
     MarkColor,
     MarkSize,

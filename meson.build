@@ -1,5 +1,5 @@
 project('NewShell', ['cpp', 'c'],
-  version: '0.58.0',
+  version: '0.60.0',
   license: 'GPL-3.0-or-later',
   license_files: ['LICENSE'],
   meson_version: '>=1.1',
@@ -49,6 +49,8 @@ protocol_xml = {
   # request names a foreign-toplevel handle, so that protocol's definitions are needed too.
   'hyprland-toplevel-export-v1': meson.project_source_root() / 'protocols/hyprland-toplevel-export-v1.xml',
   'wlr-foreign-toplevel-management-unstable-v1': meson.project_source_root() / 'protocols/wlr-foreign-toplevel-management-unstable-v1.xml',
+  # Turning the wheel for a screenshot of a whole page.
+  'wlr-virtual-pointer-unstable-v1': meson.project_source_root() / 'protocols/wlr-virtual-pointer-unstable-v1.xml',
   'wlr-screencopy-unstable-v1': meson.project_source_root() / 'protocols/wlr-screencopy-unstable-v1.xml',
   # GPU buffers for the window pictures, so a frame never goes through the CPU.
   'linux-dmabuf-unstable-v1': meson.project_source_root() / 'protocols/linux-dmabuf-unstable-v1.xml',
@@ -74,7 +76,7 @@ executable('NewShell',
    'src/icons.cpp', 'src/tray.cpp', 'src/bluetooth.cpp', 'src/wifi.cpp',
   'src/lyrics.cpp', 'src/system.cpp', 'src/power.cpp', 'src/sysmon.cpp', 'src/animated.cpp', 'src/backup.cpp', 'src/palette.cpp', 'src/panel.cpp', 'src/notifications.cpp', 'src/toast.cpp', 'src/songcard.cpp', 'src/wallpapers.cpp', 'src/switcher.cpp',
    'src/auth.cpp', 'src/calc.cpp', 'src/desktop.cpp', 'src/launcher.cpp', 'src/backdrop.cpp', 'src/logind.cpp', 'src/polkit.cpp', 'src/prompt.cpp', 'src/idle.cpp', 'src/links.cpp', 'src/drives.cpp', 'src/ddc.cpp', 'src/colour.cpp', 'src/picker.cpp', 'src/lock.cpp', 'src/catcher.cpp', 'src/osd.cpp', 'src/watch.cpp', 'src/sun.cpp', 'src/capture.cpp', 'src/dmabuf.cpp', 'src/capture_overlay.cpp', 'src/recorder.cpp', 'src/overview.cpp', 'src/gamehold.cpp', 'src/displays.cpp', 'src/settings_window.cpp', 'src/settings_page.cpp',
-   'src/steamicons.cpp', 'src/share.cpp', 'src/greeter.cpp', 'src/greeter_setup.cpp', 'src/ical.cpp', 'src/when.cpp', 'src/agenda.cpp', 'src/resting.cpp', 'src/layer.cpp', 'src/menu.cpp', 'src/dock.cpp', 'src/deskfiles.cpp', 'src/desk.cpp', 'src/files.cpp', 'src/camera.cpp'],
+   'src/steamicons.cpp', 'src/share.cpp', 'src/greeter.cpp', 'src/greeter_setup.cpp', 'src/ical.cpp', 'src/when.cpp', 'src/agenda.cpp', 'src/resting.cpp', 'src/layer.cpp', 'src/menu.cpp', 'src/dock.cpp', 'src/deskfiles.cpp', 'src/desk.cpp', 'src/files.cpp', 'src/camera.cpp', 'src/phone.cpp', 'src/stitch.cpp', 'src/scroll.cpp'],
   protocol_sources,
   dependencies: [wayland_client, wayland_egl, egl, gles, pangocairo, json, systemd, curl, pixbuf, gio,
                  threads, pulse, xkbcommon, pam_dep, gbm, drm],

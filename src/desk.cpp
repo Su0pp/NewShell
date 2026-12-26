@@ -341,6 +341,14 @@ void Desk::copyChosen(bool asText) {
     if (command.size() > 4) launchCommand(command);
 }
 
+void Desk::sendChosen(const std::string& device) {
+    std::vector<std::string> paths;
+    for (const std::string& name : app_.desk().chosen)
+        if (const DeskFile* file = app_.deskFolder().find(name); file && !file->folder) paths.push_back(file->path);
+    if (paths.empty()) problem("Folders cannot be sent, only files");
+    else if (Phone* phone = app_.phone()) phone->sendPaths(device, paths);
+}
+
 // ---- The menus ------------------------------------------------------------------------
 
 void Desk::menuFor(const std::string& name, float x, float y) {
@@ -365,6 +373,10 @@ void Desk::menuFor(const std::string& name, float x, float y) {
     if (!several) entries.push_back({"Rename", "\U000F0CB6", on([name](Desk& desk) { desk.startRename(name); })});
     entries.push_back({"Copy", "\U000F018F", on([](Desk& desk) { desk.copyChosen(false); }), false, true});
     entries.push_back({several ? "Copy paths" : "Copy path", "\U000F0214", on([](Desk& desk) { desk.copyChosen(true); })});
+    if (const Phone* phone = app_.phone())
+        for (const PhoneDevice& device : phone->state().devices)
+            if (device.connected() && device.takesFiles)
+                entries.push_back({"Send to " + device.name, "\U000F0552", on([id = device.id](Desk& desk) { desk.sendChosen(id); })});
     entries.push_back({"Move to trash", "\U000F01B4", on([](Desk& desk) { desk.trashChosen(); }), true, true});
     app_.openMenu(outputName_, x, y + app_.workTop(), false, std::move(entries));
 }
