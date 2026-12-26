@@ -382,14 +382,14 @@ Reminders come when the event says so, and otherwise 10 minutes before it (*Sett
 
 ### Screenshots of whole pages
 
-Open the screenshot overlay, choose an area or a window, and press *Scroll* (or S) instead of *Capture*. Leave out what does
-not scroll, such as a browser's toolbar, when you do not want it in the picture. Then either
+Open the screenshot overlay, choose an area or a window, and press *Scroll* (or S) instead of *Capture*. Then either
 
-- scroll down in the area as you always do, and press *Done*, or the screenshot key again, at the end, or
-- press *Auto*: it turns the wheel until the page ends, and saves by itself. Moving the pointer out of the area pauses it.
+- scroll in the area as you always do, up, down or both, and press *Done*, or the screenshot key again, at the end, or
+- press *Auto*: it turns the wheel until the page ends, and saves by itself. From the end of a page it goes up instead.
+  Moving the pointer out of the area pauses it.
 
-When the frame turns red, it moved too far at once: scroll back until it is blue again, and go on. Headers and buttons that
-stay in place appear once. A page can be up to 32,000 pixels tall, or less when it is very wide.
+When the frame turns red, it moved too far at once: scroll back until it is blue again, and go on. Headers, sidebars
+and buttons that stay in place appear once. A page can be up to 32,000 pixels tall, or less when it is very wide.
 
 ### Phone
 

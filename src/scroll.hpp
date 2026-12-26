@@ -88,6 +88,7 @@ private:
 
     bool auto_ = false;
     bool everMoved_ = false;   // the wheel has moved something
+    bool upwards_ = false;     // it began at the end of the page
     int direction_ = 1;        // -1 where the wheel is the other way round
     int notches_ = 1, turned_ = 0, misses_ = 0, retreats_ = 0;
     int stepStart_ = 0;

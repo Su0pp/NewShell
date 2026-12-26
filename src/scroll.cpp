@@ -46,7 +46,7 @@ ScrollCapture::ScrollCapture(App& app, wl_output* output, std::string outputName
                     pixels_.begin() + static_cast<std::ptrdiff_t>(static_cast<std::size_t>(y) * row));
     }
     stitcher_.add(pixels_, cutWidth_, cutHeight_);
-    say("Scroll down");
+    say("Scroll the page");
     nextFrame_ = Clock::now() + 200ms;
 
     zwlr_layer_surface_v1_set_anchor(layer_, ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM |
@@ -169,7 +169,7 @@ void ScrollCapture::look() {
     if (step == Stitcher::Step::Lost) {
         if (!auto_) say("Too far at once: scroll back a little", true);
     } else if (bad_) {
-        say("Scroll down");
+        say("Scroll the page");
     }
     if (auto_) autoStep(step);
 }
@@ -180,7 +180,7 @@ void ScrollCapture::setAuto(bool on) {
     if (ending_ || on == auto_ || !pointers_) return;
     auto_ = on;
     if (!on) {
-        say("Scroll down");
+        say("Scroll the page");
         return;
     }
     if (!wheel_) wheel_ = zwlr_virtual_pointer_manager_v1_create_virtual_pointer_with_output(pointers_, nullptr, output_);
@@ -196,6 +196,8 @@ void ScrollCapture::setAuto(bool on) {
     say("Scrolling");
     turned_ = 0;
     misses_ = retreats_ = 0;
+    direction_ = 1;
+    everMoved_ = upwards_ = false;
     notches_ = 1;
     still_ = 0;
     armedAt_ = stepAt_ = Clock::now() + 200ms;
@@ -252,7 +254,7 @@ void ScrollCapture::autoStep(Stitcher::Step step) {
         ++misses_;
         if (everMoved_ ? misses_ >= 2 : misses_ >= 3) {
             if (everMoved_) {
-                finish();  // the end of the page
+                finish();  // the end of the page, or its beginning
             } else {
                 auto_ = false;
                 direction_ = 1;
@@ -266,22 +268,19 @@ void ScrollCapture::autoStep(Stitcher::Step step) {
         return;
     }
     if (turned_ > 0 && moved < 0) {
-        if (everMoved_ || misses_ > 0) {
-            // It was at its end from the beginning (the other direction only took it up).
-            turn(-1);
-            auto_ = false;
-            say("This is the end already");
+        if (!everMoved_ && misses_ > 0) {
+            upwards_ = true;  // it was at its end from the beginning, so it goes the other way
+        } else if (!upwards_) {
+            direction_ = -direction_;
+            everMoved_ = true;
+            turn(2);
             return;
         }
-        direction_ = -direction_;
-        everMoved_ = true;
-        turn(2);
-        return;
     }
     if (turned_ > 0) {
         everMoved_ = true;
         misses_ = 0;
-        const float each = static_cast<float>(moved) / static_cast<float>(turned_);
+        const float each = static_cast<float>(std::max(1, std::abs(moved))) / static_cast<float>(turned_);
         const float wanted = static_cast<float>(cutHeight_ - strip_) * 0.4f;
         notches_ = std::clamp(static_cast<int>(wanted / each), 1, std::max(1, std::min(notches_ * 3, 12)));
     }
