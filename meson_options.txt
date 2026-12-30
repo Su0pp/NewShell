@@ -1,0 +1,2 @@
+option('pixbuf_loaders', type: 'string', value: '',
+  description: 'Folders with a loaders.cache of gdk-pixbuf to read besides its own, separated by colons (for Nix)')

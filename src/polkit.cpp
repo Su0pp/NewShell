@@ -278,7 +278,8 @@ void Polkit::startHelper() {
     }
     if (helperOut_ < 0) {
         const char* program = wanted;
-        for (const char* path : {"/usr/lib/polkit-1/polkit-agent-helper-1", "/usr/libexec/polkit-agent-helper-1",
+        for (const char* path : {"/run/wrappers/bin/polkit-agent-helper-1",  // NixOS
+                                 "/usr/lib/polkit-1/polkit-agent-helper-1", "/usr/libexec/polkit-agent-helper-1",
                                  "/usr/lib/policykit-1/polkit-agent-helper-1"})
             if (!program && access(path, X_OK) == 0) program = path;
         int in[2] = {-1, -1}, out[2] = {-1, -1};

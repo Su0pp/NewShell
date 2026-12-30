@@ -17,6 +17,7 @@
 #include <sstream>
 
 #include "desktop.hpp"
+#include "programname.hpp"
 
 namespace fs = std::filesystem;
 using namespace std::chrono_literals;
@@ -24,7 +25,7 @@ using namespace std::chrono_literals;
 namespace {
 
 // The names a recorder shows in /proc/<pid>/comm, which cuts them to 15 characters.
-constexpr const char* recorderNames[] = {"wf-recorder", "wl-screenrec", "gpu-screen-reco"};
+constexpr const char* recorderNames[] = {"wf-recorder", "wl-screenrec", "gpu-screen-recorder"};
 
 bool installed(const std::string& program) {
     const char* path = std::getenv("PATH");
@@ -160,7 +161,7 @@ bool Recorder::find() {
         std::ifstream in(std::string("/proc/") + entry->d_name + "/comm");
         std::string name;
         std::getline(in, name);
-        if (std::ranges::none_of(recorderNames, [&](const char* wanted) { return name == wanted; })) continue;
+        if (std::ranges::none_of(recorderNames, [&](const char* wanted) { return isProgram(name, wanted); })) continue;
         std::uint64_t ticks = 0;
         char state = '?';
         if (!processInfo(pid, ticks, state) || state == 'Z') continue;

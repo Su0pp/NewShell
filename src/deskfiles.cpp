@@ -53,6 +53,13 @@ bool plain(const std::string& name) {
     return !name.empty() && name != "." && name != ".." && name.size() <= 255 && name.find('/') == std::string::npos;
 }
 
+// What a package of Nix brought, wherever the links to it lead from. Nobody but root can put something there.
+bool inNixStore(const std::string& path) {
+    std::error_code error;
+    const std::string real = fs::canonical(path, error).string();
+    return !error && real.starts_with("/nix/store/");
+}
+
 }  // namespace
 
 std::string fileUri(const std::string& path) {
@@ -197,7 +204,7 @@ void DeskFolder::reload() {
             if (std::optional<DesktopApp> app = readApplication(file.path)) {
                 // Anything downloaded can look like a letter and be a program: only what is marked as one gets its
                 // own name and icon, and starts.
-                if (access(file.path.c_str(), X_OK) == 0) {
+                if (access(file.path.c_str(), X_OK) == 0 || inNixStore(file.path)) {
                     file.label = app->name;
                     file.iconNames.insert(file.iconNames.begin(), app->icon);
                     file.app = std::move(app);
@@ -417,6 +424,9 @@ std::string DeskFolder::addLauncher(const DesktopApp& app) {
     std::error_code error;
     fs::create_directories(path_, error);
     const std::string target = path_ + "/" + app.id + ".desktop";
+    // On NixOS an entry names the version it came with, which is gone some time after an update. A link to where the
+    // entry is stays right.
+    if (inNixStore(app.file)) return symlink(app.file.c_str(), target.c_str()) == 0 ? "" : std::strerror(errno);
     const int out = ::open(target.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0755);
     if (out < 0) return std::strerror(errno);
     std::size_t done = 0;

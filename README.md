@@ -150,6 +150,8 @@ picker, a screenshot tool and a handful of small helpers.
 
 ## Dependencies
 
+On NixOS, skip to [NixOS](#nixos): its module installs what follows by itself.
+
 The package names are for Arch Linux and its derivatives. Install either the basics or everything: the second command
 includes the first.
 
@@ -263,6 +265,78 @@ and `shell-new`, its old name):
 ```sh
 sudo meson install -C build
 ```
+
+## NixOS
+
+The flake has the package and a module that sets up what the shell needs. In the `flake.nix` of your system:
+
+```nix
+{
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+    newshell.url = "https://github.com/Su0pp/NewShell/archive/main.tar.gz";
+    newshell.inputs.nixpkgs.follows = "nixpkgs";
+  };
+
+  outputs = { nixpkgs, newshell, ... }: {
+    nixosConfigurations.my-computer = nixpkgs.lib.nixosSystem {
+      modules = [
+        ./configuration.nix
+        newshell.nixosModules.default
+      ];
+    };
+  };
+}
+```
+
+`github:Su0pp/NewShell` and `git+https://…` do not work: this repository uses SHA-256 commit IDs, which Nix cannot read yet.
+The address above has no such limit. For one particular version, put its commit in place of `main`.
+
+Then in `configuration.nix`:
+
+```nix
+programs.hyprland.enable = true; # or programs.niri.enable
+programs.newshell.enable = true;
+```
+
+After `sudo nixos-rebuild switch`, go on with [Setup](#setup). The shell itself is started by the compositor's config, as
+everywhere else. `nix flake update newshell` and another rebuild bring a newer version. If a rebuild says that the hash of
+NewShell does not match, `main` has moved on since your `flake.lock` was written, and the same command helps.
+
+| Option of `programs.newshell` | Does |
+|---|---|
+| `enable` | the shell, its fonts (Google Sans too), the lock screen's PAM service and polkit |
+| `everything` (on) | the programs and services for all of the features; `false` leaves them to you |
+| `ocrLanguages` (`[ "eng" ]`) | languages for reading text from screenshots, such as `[ "eng" "fin" ]` |
+| `greeter.enable`, `greeter.user` | the [login screen](#the-login-screen), and whose wallpaper and colours it has |
+| `greeter.configFile` | a compositor config for it, instead of the one the module makes |
+| `greeter.environment` | variables for it, such as `AQ_DRM_DEVICES` |
+
+`everything` switches on Bluetooth, KDE Connect (which opens ports 1714 to 1764), gpu-screen-recorder, udisks2, access to
+monitors over DDC/CI, and power-profiles-daemon unless TLP is on. Each can be switched off by its own option, for example
+`programs.kdeconnect.enable = false;`. Sound and the network are left to your configuration: the shell needs
+`services.pipewire` with `pulse.enable`, and `networking.networkmanager.enable` for the network page.
+
+Where the sections below say something else for other distributions:
+
+- **Screen sharing:** the program is `/run/current-system/sw/bin/newshell-share-picker`.
+- **Login screen:** `NewShell greeter setup` is not for NixOS. Use the options:
+
+  ```nix
+  programs.newshell.greeter = {
+    enable = true;
+    user = "alice";
+  };
+  ```
+
+  Switch off the display manager you have now, such as `services.displayManager.sddm.enable`. The keyboard is that of
+  `services.xserver.xkb`, and monitors get their preferred modes. To have them as in your session, save them with
+  `NewShell greeter config > greeter.lua` (`greeter.kdl` on niri) and set `greeter.configFile = ./greeter.lua;`.
+- **Sleep with an NVIDIA card:** `hardware.nvidia.powerManagement.enable = true;`.
+
+To try it without installing it: `nix run https://github.com/Su0pp/NewShell/archive/main.tar.gz`. In a clone of the
+repository the address is `path:.`, as in `nix build path:.` and `nix develop path:.`; without `path:` Nix reads the commit IDs
+and stops.
 
 ## Setup
 
@@ -527,7 +601,7 @@ A running shell is controlled with `NewShell <command>`:
 | `NewShell backup [file]` | saves your setup to a JSON file |
 | `NewShell restore <file>` | puts a saved setup back |
 | `NewShell icon <class> [pid]` | explains how a window's icon is looked up |
-| `NewShell greeter preview`, `setup`, `remove` | the login screen (see above) |
+| `NewShell greeter preview`, `setup`, `remove`, `config` | the login screen (see above); `config` prints a compositor config for it |
 | `NewShell help` | lists the commands |
 
 The command exits with status 1 when no shell is running.
@@ -623,6 +697,7 @@ Coming from **shell-new**, the old name: its folders are moved to the `newshell`
 
 | Path | Contents |
 |---|---|
+| `flake.nix`, `nix/` | the package and the NixOS module |
 | `src/app.*` | Wayland connection, globals, monitors and the event loop |
 | `src/links.*`, `src/drives.*`, `src/ddc.*`, `src/picker.*` | cables and VPNs, USB drives, monitor brightness, the colour picker |
 | `src/polkit.*`, `src/prompt.*`, `src/idle.*` | password prompts, and what happens when nobody is there |

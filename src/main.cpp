@@ -1,3 +1,6 @@
+#include <gdk-pixbuf/gdk-pixbuf.h>
+
+#include <algorithm>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
@@ -49,16 +52,35 @@ void moveOldFolders() {
     }
 }
 
+// Where pictures are read by loaders that gdk-pixbuf does not know of by itself, as with Nix: the build names their
+// folders. Not with GDK_PIXBUF_MODULE_FILE, which every program started from here would inherit.
+void addPictureLoaders() {
+#ifdef NEWSHELL_PIXBUF_LOADERS
+    const std::string folders = NEWSHELL_PIXBUF_LOADERS;
+    for (std::size_t at = 0; at < folders.size();) {
+        const std::size_t end = std::min(folders.find(':', at), folders.size());
+        const std::string folder = folders.substr(at, end - at);
+        GError* error = nullptr;
+        if (!folder.empty() && !gdk_pixbuf_init_modules(folder.c_str(), &error))
+            std::fprintf(stderr, "pictures: no loaders from %s: %s\n", folder.c_str(), error ? error->message : "unknown");
+        g_clear_error(&error);
+        at = end + 1;
+    }
+#endif
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
     takeOldVariables();
     // The desktop portal asks what an app may see.
     if (share::isPicker(argc, argv)) return share::run(argc, argv);
-    // The login screen: `NewShell greeter`.
-    if (greeter::isCommand(argc, argv)) return greeter::run(argc, argv);
     // `NewShell toggle overview` and the like talk to the shell that is running.
-    if (control::isCommand(argc, argv)) return control::run(argc, argv);
+    const bool login = greeter::isCommand(argc, argv);
+    if (!login && control::isCommand(argc, argv)) return control::run(argc, argv);
+    addPictureLoaders();
+    // The login screen: `NewShell greeter`.
+    if (login) return greeter::run(argc, argv);
 
     bool atBottom = false;
     for (int i = 1; i < argc; ++i) {

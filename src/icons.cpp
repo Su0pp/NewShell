@@ -14,6 +14,8 @@
 #include <set>
 #include <system_error>
 
+#include "programname.hpp"
+
 namespace {
 
 namespace fs = std::filesystem;
@@ -237,7 +239,7 @@ Icons::Icons(std::string theme, int size) : theme_(theme.empty() ? gtkTheme() : 
     for (const std::string& extra :
          {home + "/.local/share/flatpak/exports/share/icons", std::string("/var/lib/flatpak/exports/share/icons"),
           std::string("/usr/local/share/icons"), std::string("/usr/share/icons"), home + "/.nix-profile/share/icons",
-          std::string("/run/current-system/sw/share/icons")}) {
+          "/etc/profiles/per-user/" + environment("USER", "") + "/share/icons", std::string("/run/current-system/sw/share/icons")}) {
         if (std::find(bases_.begin(), bases_.end(), extra) == bases_.end()) bases_.push_back(extra);
     }
 }
@@ -822,7 +824,7 @@ std::shared_ptr<const Image> AppIcons::byProcess(int pid, std::string* note) {
         while (!commName.empty() && (commName.back() == '\n' || commName.back() == '\0')) commName.pop_back();
         names.push_back(commName);
         for (const std::string& raw : names) {
-            const std::string name = lower(raw);
+            const std::string name = lower(programName(raw));
             if (unhelpfulProgram(name)) continue;
             if (note) *note += "  process " + std::to_string(pid) + " is \"" + name + "\"\n";
             const auto entry = iconOf_.find(name);

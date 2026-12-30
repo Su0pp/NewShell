@@ -57,7 +57,7 @@ bool letter(char32_t c) { return g_unichar_isalpha(static_cast<gunichar>(c)); }
 
 std::vector<std::string> Words::directories() {
     const std::string data = dataHome();
-    return {"/usr/share/dict", data + "/newshell/words", data + "/bar-new/words"};
+    return {"/usr/share/dict", "/run/current-system/sw/share/dict", data + "/newshell/words", data + "/bar-new/words"};
 }
 
 Words::Words() {
@@ -80,9 +80,13 @@ void Words::refresh() {
     // Every plain file in the folders, and the size and date of each: that is what changes.
     std::vector<std::string> files;
     std::string signature;
-    for (const std::string& directory : directories()) {
+    std::vector<std::string> folders = directories();
+    // NixOS names its list here instead of putting it in a folder.
+    folders.emplace_back();
+    for (const std::string& directory : folders) {
         std::error_code error;
         std::vector<std::string> names;
+        if (const char* list = std::getenv("WORDLIST"); directory.empty() && list && fs::is_regular_file(list, error)) names.push_back(list);
         for (const fs::directory_entry& entry : fs::directory_iterator(directory, error)) {
             std::error_code inner;
             if (entry.is_regular_file(inner) && !entry.path().filename().string().starts_with("README"))

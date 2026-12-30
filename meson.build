@@ -1,11 +1,15 @@
 project('NewShell', ['cpp', 'c'],
-  version: '0.61.0',
+  version: '0.62.0',
   license: 'GPL-3.0-or-later',
   license_files: ['LICENSE'],
   meson_version: '>=1.1',
   default_options: ['cpp_std=c++20', 'warning_level=2', 'buildtype=debugoptimized'])
 
 add_project_arguments('-DNEWSHELL_VERSION="' + meson.project_version() + '"', language: 'cpp')
+
+if get_option('pixbuf_loaders') != ''
+  add_project_arguments('-DNEWSHELL_PIXBUF_LOADERS="' + get_option('pixbuf_loaders') + '"', language: 'cpp')
+endif
 
 wayland_client = dependency('wayland-client', version: '>=1.22')
 wayland_egl = dependency('wayland-egl')

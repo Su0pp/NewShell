@@ -14,6 +14,7 @@
 
 #include "app.hpp"
 #include "dbus.hpp"
+#include "programname.hpp"
 #include "settings.hpp"
 
 namespace {
@@ -156,7 +157,8 @@ bool Idle::someoneElse() {
         std::ifstream comm(entry.path() / "comm");
         std::string program;
         std::getline(comm, program);
-        if (program != "hypridle" && program != "swayidle") continue;
+        if (!isProgram(program, "hypridle") && !isProgram(program, "swayidle")) continue;
+        program = programName(program);
         struct stat info {};
         if (stat(entry.path().c_str(), &info) != 0 || info.st_uid != getuid()) continue;
         if (!toldElse_) std::fprintf(stderr, "idle: %s is running, so this is left to it\n", program.c_str());

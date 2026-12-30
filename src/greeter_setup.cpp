@@ -45,6 +45,12 @@ const std::string configFile = "/etc/greetd/config.toml", keptFile = "/etc/greet
 const std::string hyprFile = "/etc/greetd/newshell-hyprland.lua", niriFile = "/etc/greetd/newshell-niri.kdl";
 const std::string home = "/var/lib/newshell-greeter";
 
+// NixOS makes the files in /etc from its configuration, and greetd reads one that is not there at all.
+bool onNixos() {
+    std::error_code error;
+    return fs::exists(root("/etc/NIXOS"), error);
+}
+
 int fail(const std::string& why) {
     std::fprintf(stderr, "%s\n", why.c_str());
     return EXIT_FAILURE;
@@ -254,6 +260,27 @@ std::string switchedOn() {
     return fs::read_symlink(root("/etc/systemd/system/display-manager.service"), error).filename().string();
 }
 
+// What there is to know about this session for the compositor of the login screen.
+Json lookAround(bool niri) {
+    Json found = {{"niri", niri}, {"keyboard", keyboardOf(niri)}, {"monitors", Json::array()}};
+    if (const auto wm = WindowManager::connect())
+        for (const auto& o : wm->outputs())
+            found["monitors"].push_back({{"name", o.name}, {"on", o.on}, {"width", o.width}, {"height", o.height}, {"refresh", o.refresh},
+                                         {"x", o.x}, {"y", o.y}, {"transform", o.transform}, {"scale", o.scale}});
+    return found;
+}
+
+// Only prints the compositor's config, for setups that are written down somewhere else.
+int printConfig() {
+    const bool niri = !env("NIRI_SOCKET").empty();
+    if (!niri && env("HYPRLAND_INSTANCE_SIGNATURE").empty()) return fail("Run this inside your Hyprland or niri session: the login screen takes the keyboard layout and the monitors from it.");
+    const Json found = lookAround(niri);
+    std::string text = niri ? niriConfig(found, "NewShell") : hyprConfig(found, "NewShell");
+    text = std::string(niri ? "//" : "--") + " The compositor of NewShell's login screen, as `NewShell greeter config` printed it." + text.substr(text.find('\n'));
+    std::fputs(text.c_str(), stdout);
+    return EXIT_SUCCESS;
+}
+
 // ---- Setting it up ------------------------------------------------------------------------------------------------
 
 int setup(const std::string& program, bool sure) {
@@ -265,11 +292,9 @@ int setup(const std::string& program, bool sure) {
     if (compositor.empty()) return fail(niri ? "niri was not found." : "Hyprland was not found.");
     if (sessions().empty()) return fail("There is nothing in /usr/share/wayland-sessions, so nobody could log in to anything.");
 
-    Json found = {{"niri", niri}, {"compositor", compositor}, {"keyboard", keyboardOf(niri)}, {"monitors", Json::array()}, {"session", sessionNow(niri)}};
-    if (const auto wm = WindowManager::connect())
-        for (const auto& o : wm->outputs())
-            found["monitors"].push_back({{"name", o.name}, {"on", o.on}, {"width", o.width}, {"height", o.height}, {"refresh", o.refresh},
-                                         {"x", o.x}, {"y", o.y}, {"transform", o.transform}, {"scale", o.scale}});
+    Json found = lookAround(niri);
+    found["compositor"] = compositor;
+    found["session"] = sessionNow(niri);
     // Which graphics card, where that had to be said.
     for (const char* name : {"AQ_DRM_DEVICES", "GBM_BACKEND", "__GLX_VENDOR_LIBRARY_NAME"})
         if (const std::string value = env(name); !value.empty()) found["env"][name] = value;
@@ -484,6 +509,11 @@ int run(int argc, char** argv) {
     const std::string_view what = argc > 2 ? argv[2] : "";
     if (what.empty() && !env("GREETD_SOCK").empty()) return show(false);
     if (what == "preview") return show(true);
+    if (what == "config") return printConfig();
+    if (onNixos() && (what == "setup" || what == "install" || what == "remove"))
+        return fail("On NixOS the login screen is switched on in the system's configuration:\n\n"
+                    "  programs.newshell.greeter = {\n    enable = true;\n    user = \"" + std::string(env("USER").empty() ? "you" : env("USER")) + "\";\n  };\n\n"
+                    "The README has the rest. `NewShell greeter config` prints a compositor config with the keyboard and monitors of this session for it.");
     if (what == "setup" || what == "install") {
         std::string problem;
         const std::string program = ownPath(problem);
@@ -497,7 +527,8 @@ int run(int argc, char** argv) {
     }
     std::fprintf(stderr, "usage: %s greeter preview    see the login screen, in this session\n"
                          "       %s greeter setup      make it greetd's login screen (asks first)\n"
-                         "       %s greeter remove     undo that\n", argv[0], argv[0], argv[0]);
+                         "       %s greeter remove     undo that\n"
+                         "       %s greeter config     print the compositor's config for it, and change nothing\n", argv[0], argv[0], argv[0], argv[0]);
     return EXIT_FAILURE;
 }
 

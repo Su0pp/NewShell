@@ -18,6 +18,8 @@
 #include <string_view>
 #include <system_error>
 
+#include "programname.hpp"
+
 namespace {
 
 std::string deviceFolder() {
@@ -43,7 +45,7 @@ std::string programOf(int pid) {
     if (length <= 0) return "";
     std::string path(target, static_cast<std::size_t>(length));
     if (path.ends_with(" (deleted)")) path.resize(path.size() - 10);
-    return path.substr(path.rfind('/') + 1);
+    return programName(path.substr(path.rfind('/') + 1));
 }
 
 // The processes (of ours; others cannot be looked into) that hold one of these files.

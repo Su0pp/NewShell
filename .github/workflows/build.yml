@@ -80,3 +80,24 @@ jobs:
         run: bash .github/scripts/check.sh
       - name: Start the shell without a screen
         run: bash .github/scripts/start-test.sh
+
+  nix:
+    name: NixOS
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: cachix/install-nix-action@v32
+      # `path:` because Nix cannot read a repository with SHA-256 commit IDs.
+      - name: Build the package
+        run: nix build path:. --print-build-logs
+      - name: Check the module
+        run: nix flake check path:. --print-build-logs
+      # The icons of most programs are SVG, and only load when the package has the loaders in the right place.
+      - name: Check the picture loaders
+        run: |
+          for folder in $(strings result/bin/NewShell | grep -oE '/nix/store/[^:]*(gdk-pixbuf-2.0/[0-9.]+|webp-pixbuf-loaders)' | sort -u); do
+            echo "$folder"
+            grep -c '^"/nix/store/.*\.so"' "$folder/loaders.cache"
+          done
+          strings result/bin/NewShell | grep -q webp-pixbuf-loaders
