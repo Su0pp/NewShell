@@ -3,6 +3,7 @@
 // The control centre: sizes, icons, and the HubBuilder that lays out its panel and the notifications' cards.
 
 #include "builder.hpp"
+#include "layout.hpp"
 
 namespace drawing {
 
@@ -73,35 +74,61 @@ struct HubBuilder {
     void layerTo(Layer* layer) { b.layer = layer; }
 
     void build();
-    void banner(float y, float alpha, float dx);
-    float levels(float y, float alpha, float dx);
-    void levelRow(float y, bool volume, float alpha, float dx);
-    void tile(const Rect& r, const char* id, const char* glyph, const std::string& title,
-              const std::string& status, float on, bool enabled, float alpha);
-    // What the main page leaves out on a screen that is too low for all of it.
-    struct Cut {
-        bool system = false, players = false, phone = false;
-        std::size_t drives = 4;  // rows at most
-    };
-    Cut cut;
-    void makeRoom(float y);
-    float playerHeight() const;
-    float drivesHeight() const;
-    float playerCard(float y, float alpha, float dx);
+
+    // ---- The page that is being drawn ----
+    // While the panel changes page there are two, each faded and shifted by its own amount.
+    float alpha = 1, shift = 0;
+    void page(Box content, float shown, float dx);
+
+    // ---- What the pages are made of ----
+    // A line of text, and an icon in the middle of its place. `strength` is out of the page's.
+    Box words(std::string content, const TextStyle& style, float strength = 1, bool left = true);
+    Box glyph(const char* icon, float size, theme::Color color, float strength = 1);
+    // A shape under what is in the box.
+    Box filled(Box box, float radius, theme::Color color);
+    // The same, as something to click. `resting` is its radius while it is not pressed.
+    Box pressed(Box box, const Control& control, float resting, theme::Color color, theme::Color ink, bool enabled = true);
+    // A round button with an icon, and one with words.
+    Box roundButton(const Control& control, float size, const char* icon, float iconSize, theme::Color color, theme::Color ink, bool enabled = true,
+                    std::optional<float> resting = {});
+    Box chip(const Control& control, const std::string& content, float width, float height, theme::Color color, theme::Color ink, int weight);
+    // An icon, a name over a line of detail, and what stands at the right.
+    Box entry(Box icon, float iconGap, Box name, Box detail, float top, float between, std::optional<Box> right, float rightGap);
+    // The head of every page but the main one: the way back, what the page is, and its buttons.
+    Box pageHead(const std::string& title, const std::string& subtitle, std::vector<Box> buttons);
+    // What a page shows when it has nothing to list.
+    Box nothing(const char* icon, const std::string& line, const std::string& detail = "");
+
+    // ---- The main page ----
+    Box mainPage();
+    Box banner();
+    Box levels();
+    Box levelRow(bool volume);
+    Box tiles();
+    Box tile(const char* id, const char* icon, const std::string& title, const std::string& status, float on, bool enabled);
+    Box phoneCard();
+    Box systemCard();
+    Box drivesCard();
+    Box playerCard();
+
+    // ---- The others ----
+    Box bluetoothPage();
+    Box bluetoothQuestion();
+    Box bluetoothRow(const BluetoothState::Device& device);
+    Box wifiPage();
+    Box wifiRow(const WifiState::Network& network);
+    Box wifiField();
+    Box linkRow(const LinksState::Link& link);
+    Box phonePage();
+    Box phoneRow(const PhoneDevice& device);
+    void powerMenu();
+
+    // ---- Notifications, which the toasts share (notes.cpp) ----
     void notifications(float y, float alpha, float dx);
-    void systemCard(float y, float alpha, float dx);
     void silencedList(float top, float alpha, float dx);
     float noteCard(float y, const NotificationView& note, bool toast, bool interactive,
                    bool muted, float alpha, float dx);
     void toastStack(const ToastState& toasts);
-    void mainPage(float alpha, float dx);
-    float drivesCard(float y, float alpha, float dx);
-    void bluetoothPage(float alpha, float dx);
-    void wifiPage(float alpha, float dx);
-    float phoneCard(float y, float alpha, float dx);
-    void phonePage(float alpha, float dx);
-    void linkRow(const Rect& rect, const LinksState::Link& link, float alpha);
-    void powerMenu();
 };
 
 }  // namespace drawing

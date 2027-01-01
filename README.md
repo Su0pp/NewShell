@@ -715,7 +715,7 @@ Coming from **shell-new**, the old name: its folders are moved to the `newshell`
 | `src/agenda.*`, `src/ical.*`, `src/when.*` | calendars: fetching and reminders, iCalendar files, and events written as text |
 | `src/host.*`, `src/window.*`, `src/layer.*` | what a program with windows is made of, and every surface: its scale, its frames and the control under the pointer |
 | `src/dock.*`, `src/desk*.*`, `src/menu.*` | the dock, the desktop and their menus |
-| `src/scene.hpp`, `src/scene/` | what each surface shows and where: one file for each, and `builder.*` with what they share |
+| `src/scene.hpp`, `src/scene/` | what each surface shows and where: one file for each, `builder.*` with what they share, and `layout.*`, the rows and columns the control centre is made of |
 | `src/renderer.*`, `src/text.*`, `src/egl.*` | OpenGL drawing and text |
 | `src/spring.*`, `src/ui.*`, `src/theme.hpp` | motion and the visual theme |
 | `src/wm.*`, `src/hyprland.*`, `src/niri.*` | compositor IPC |
@@ -738,8 +738,8 @@ meson test -C build
 
 | Test | Checks |
 |---|---|
-| `scenes` | lays out every surface in about 270 states, and checks that nothing that can be clicked lies outside its surface |
-| `logic` | the event loop, the calculator, events and calendars, stitching, lyrics, colours, file search, settings and backups |
+| `scenes` | lays out every surface in about 290 states, and checks that nothing that can be clicked lies outside its surface |
+| `logic` | the event loop, the layout of rows and columns, the calculator, events and calendars, stitching, lyrics, colours, file search, settings and backups |
 | `clicks` | uses nearly every surface with a mouse and a keyboard in a sway without a screen, and looks at screenshots |
 
 `clicks` needs `sway`, `grim`, `wtype`, `wl-clipboard` and `dbus-run-session`, and is skipped without them. It also checks

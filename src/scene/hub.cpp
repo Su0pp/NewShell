@@ -9,8 +9,7 @@ constexpr float hubBanner = 68;
 constexpr float hubRow = 60;
 constexpr float hubTile = 68;
 constexpr float driveRow = 52;
-constexpr float levelPitch = 48;  // a slider's row in the card of both
-constexpr float systemHeight = 96;  // the system card
+constexpr float levelRowHeight = 48;  // a slider in the card of both
 constexpr float hubShift = 40;  // how far a page slides while it changes
 
 constexpr const char* glyphImage = "\U000F02E9";
@@ -62,472 +61,333 @@ void HubBuilder::build() {
     b.scene.popupPanels.push_back(panel);
     b.scene.hits.push_back({panel, {ControlKind::Panel}});
 
-    const float page = clamp01(hub.page);
-    if (page < 0.99f) mainPage(1 - page, -hubShift * page);
-    if (page > 0.01f) {
-        if (hub.phonePage) {
-            phonePage(page, hubShift * (1 - page));
-        } else if (hub.wifiPage) {
-            wifiPage(page, hubShift * (1 - page));
-        } else {
-            bluetoothPage(page, hubShift * (1 - page));
-        }
-    }
+    const float other = clamp01(hub.page);
+    if (other < 0.99f) page(mainPage(), 1 - other, -hubShift * other);
+    if (other > 0.01f) page(hub.phonePage ? phonePage() : hub.wifiPage ? wifiPage() : bluetoothPage(), other, hubShift * (1 - other));
     if (hub.power > 0.01f) powerMenu();
 }
 
+void HubBuilder::page(Box content, float shown, float dx) {
+    alpha = shown;
+    shift = dx;
+    const Rect room = at(hubMargin, hubMargin, hubInner, height - 2 * hubMargin, dx);
+    content.fit(room.height);
+    content.place(room);
+}
+
+// ---- What the pages are made of ----
+
+Box HubBuilder::words(std::string content, const TextStyle& style, float strength, bool left) {
+    return Box([this, content = std::move(content), style, strength, left](const Rect& r) { label(r, content, style, alpha * strength, left); });
+}
+
+Box HubBuilder::glyph(const char* icon, float size, theme::Color color, float strength) {
+    return words(icon, iconSized(color, size), strength, false);
+}
+
+Box HubBuilder::filled(Box box, float radius, theme::Color color) {
+    box.drawn([this, radius, color](const Rect& r) { shape(r, radius, faded(color, alpha)); });
+    return box;
+}
+
+Box HubBuilder::pressed(Box box, const Control& control, float resting, theme::Color color, theme::Color ink, bool enabled) {
+    const float radius = b.pressedRadius(control, resting, theme::shapeSm);
+    box.drawn([this, control, radius, color, ink, enabled](const Rect& r) {
+        if (enabled) button(control, r, radius, color, ink, alpha);
+        else shape(r, radius, faded(color, alpha));
+    });
+    return box;
+}
+
+Box HubBuilder::roundButton(const Control& control, float size, const char* icon, float iconSize, theme::Color color, theme::Color ink, bool enabled,
+                            std::optional<float> resting) {
+    return pressed(stack(glyph(icon, iconSize, ink, enabled ? 1 : 0.38f)), control, resting.value_or(size / 2), color, ink, enabled).wide(size).tall(size);
+}
+
+Box HubBuilder::chip(const Control& control, const std::string& content, float width, float height, theme::Color color, theme::Color ink, int weight) {
+    return pressed(stack(words(content, text(weight, ink, theme::textSm), 1, false)), control, height / 2, color, ink).wide(width).tall(height);
+}
+
+Box HubBuilder::entry(Box icon, float iconGap, Box name, Box detail, float top, float between, std::optional<Box> right, float rightGap) {
+    Box lines = column(std::move(name).tall(20), std::move(detail)).spaced(between).padded(top, 0, 0, 0).grow();
+    if (right) lines = row(std::move(lines), std::move(*right)).spaced(rightGap).grow();
+    return row(std::move(icon), std::move(lines)).spaced(iconGap);
+}
+
+Box HubBuilder::pageHead(const std::string& title, const std::string& subtitle, std::vector<Box> buttons) {
+    Box lines = column(words(title, text(theme::weightBold, theme::onSurface, 18)).tall(22),
+                       words(subtitle, text(theme::weightText, theme::onSurfaceVariant, theme::textSm)).tall(16))
+                    .spaced(1).padded(3, 0, 0, 0).grow();
+    return row(roundButton({ControlKind::Back}, 44, theme::glyphChevronLeft, 22, theme::surfaceContainerHigh, theme::onSurface),
+               row(std::move(lines), std::move(buttons)).spaced(8).grow())
+        .spaced(12).tall(44);
+}
+
+Box HubBuilder::nothing(const char* icon, const std::string& line, const std::string& detail) {
+    return column(space(), glyph(icon, 40, theme::outline).tall(44),
+                  words(line, text(theme::weightText, theme::onSurfaceVariant), 1, false).tall(20),
+                  when(!detail.empty(), [&] { return words(detail, text(theme::weightText, theme::onSurfaceVariant, theme::textSm), 1, false).tall(18); }),
+                  Box().grow().tall(12))
+        .spaced(4).grow();
+}
+
+// ---- The main page ----
+
+// On a low screen it leaves out, in this order: the system card, the player switcher, all drives but the first, the phone,
+// that drive, the song's progress and the last two tiles.
+Box HubBuilder::mainPage() {
+    return column(banner(), levels(), tiles(),
+                  when(hub.phone.installed, [&] { return phoneCard().leaves(4); }),
+                  when(hub.system, [&] { return systemCard().leaves(1); }),
+                  when(!hub.drives.empty(), [&] { return drivesCard().leaves(5); }),
+                  when(hub.media.available, [&] { return playerCard(); }),
+                  // At least their heading, and all the room there is.
+                  Box([this](const Rect& r) { notifications(r.y - originY + 6, alpha, shift); }).tall(6 + 32).grow())
+        .spaced(hubGap);
+}
+
 // The banner: who is logged in, how long for, and the buttons. It is the coloured card of the panel.
-void HubBuilder::banner(float y, float alpha, float dx) {
-    shape(at(hubMargin, y, hubInner, hubBanner, dx), cardRadius,
-          faded(theme::primaryContainer, alpha));
-    const Rect avatar = at(hubMargin + 14, y + 13, 42, 42, dx);
-    shape(avatar, 21, faded(theme::primary, alpha));
-    label(avatar, glyphAccount, iconSized(theme::onPrimary, 24), alpha);
-
+Box HubBuilder::banner() {
     const theme::Color ink = theme::onPrimaryContainer, quiet = theme::mix(theme::primaryContainer, ink, 0.12f);
-    const float right = hubMargin + hubInner;
-    const Control powerControl{ControlKind::HubPower}, lockControl{ControlKind::HubLock};
-    const float powerOpen = clamp01(hub.power);
-    const Rect powerRect = at(right - 14 - 40, y + 14, 40, 40, dx);
-    const Rect lockRect = at(right - 14 - 40 - 8 - 40, y + 14, 40, 40, dx);
-    button(lockControl, lockRect, b.pressedRadius(lockControl, 20, theme::shapeSm),
-           quiet, ink, alpha);
-    label(lockRect, glyphLock, iconSized(ink, 18), alpha);
-    const Control wallpaperControl{ControlKind::HubWallpaper};
-    const Rect wallpaperRect = at(right - 14 - 40 - 8 - 40 - 8 - 40, y + 14, 40, 40, dx);
-    button(wallpaperControl, wallpaperRect,
-           b.pressedRadius(wallpaperControl, 20, theme::shapeSm), quiet,
-           ink, alpha);
-    label(wallpaperRect, glyphImage, iconSized(ink, 18), alpha);
-    const Control settingsControl{ControlKind::HubSettings};
-    const Rect settingsRect = at(right - 14 - 40 - 3 * 48, y + 14, 40, 40, dx);
-    button(settingsControl, settingsRect, b.pressedRadius(settingsControl, 20, theme::shapeSm), quiet,
-           ink, alpha);
-    label(settingsRect, "\U000F0493", iconSized(ink, 18), alpha);
-    button(powerControl, powerRect,
-           b.pressedRadius(powerControl, lerp(20, theme::shapeMd, powerOpen), theme::shapeSm),
-           theme::mix(quiet, theme::errorContainer, powerOpen),
-           powerOpen > 0.5f ? theme::onErrorContainer : ink, alpha);
-    label(powerRect, glyphPower,
-          iconSized(powerOpen > 0.5f ? theme::onErrorContainer : ink, 18),
-          alpha);
-
-    const float textX = hubMargin + 14 + 42 + 12;
-    const float textWidth = (right - 14 - 40 - 3 * 48 - 8) - textX;
-    label(at(textX, y + 14, textWidth, 22, dx), hub.user,
-          text(theme::weightBold, ink, theme::textLg), alpha, true);
-    label(at(textX, y + 36, textWidth, 18, dx), hub.uptime,
-          text(theme::weightText, ink), alpha, true);
+    const auto act = [&](ControlKind kind, const char* icon) { return roundButton({kind}, 40, icon, 18, quiet, ink); };
+    const float open = clamp01(hub.power);
+    Box who = column(words(hub.user, text(theme::weightBold, ink, theme::textLg)).tall(22), words(hub.uptime, text(theme::weightText, ink)).tall(18))
+                  .padded(14, 0, 0, 0).grow();
+    Box power = roundButton({ControlKind::HubPower}, 40, glyphPower, 18, theme::mix(quiet, theme::errorContainer, open),
+                            open > 0.5f ? theme::onErrorContainer : ink, true, lerp(20, theme::shapeMd, open));
+    return filled(row(filled(stack(glyph(glyphAccount, 24, theme::onPrimary)), 21, theme::primary).wide(42).tall(42),
+                      row(std::move(who), act(ControlKind::HubSettings, "\U000F0493"), act(ControlKind::HubWallpaper, glyphImage),
+                          act(ControlKind::HubLock, glyphLock), std::move(power))
+                          .spaced(8).grow())
+                      .spaced(12).padded(0, 14).tall(hubBanner),
+                  cardRadius, theme::primaryContainer);
 }
 
-// The card with the volume and, where a screen can be dimmed, the brightness. Returns its height.
-float HubBuilder::levels(float y, float alpha, float dx) {
-    const float cardHeight = (hub.backlight ? 2 : 1) * levelPitch + 8;
-    shape(at(hubMargin, y, hubInner, cardHeight, dx), cardRadius, faded(theme::surfaceContainerHigh, alpha));
-    levelRow(y + 4 - (hubRow - levelPitch) / 2, true, alpha, dx);
-    if (hub.backlight) levelRow(y + 4 + levelPitch - (hubRow - levelPitch) / 2, false, alpha, dx);
-    return cardHeight;
+// The card with the volume and, where a screen can be dimmed, the brightness.
+Box HubBuilder::levels() {
+    return filled(column(levelRow(true), when(hub.backlight, [&] { return levelRow(false); })).padded(4, 10), cardRadius, theme::surfaceContainerHigh);
 }
 
-// The volume row (with a mute button) or the brightness row.
-void HubBuilder::levelRow(float y, bool volume, float alpha, float dx) {
+// The volume (with a mute button) or the brightness.
+Box HubBuilder::levelRow(bool volume) {
     const AudioDevice* output = hub.audio ? hub.audio->output() : nullptr;
+    const bool there = !volume || output;
     const bool muted = volume && output && output->muted;
     const float level = volume ? (output ? output->level : 0) : hub.brightness;
-    const Rect iconRect = at(hubMargin + 10, y + 10, 40, 40, dx);
-    if (volume) {
-        const Control mute{ControlKind::Mute, "out"};
-        const theme::Color color = muted ? theme::surfaceContainerHighest : theme::primaryContainer;
-        const theme::Color content = muted ? theme::onSurfaceVariant : theme::onPrimaryContainer;
-        const float radius = b.pressedRadius(mute, muted ? theme::shapeMd : 20, theme::shapeSm);
-        if (output) {
-            button(mute, iconRect, radius, color, content, alpha);
-        } else {
-            shape(iconRect, radius, faded(color, alpha));
-        }
-        label(iconRect, volumeGlyph(level, muted || !output), iconSized(content, 20),
-              output ? alpha : alpha * 0.38f);
-    } else {
-        label(iconRect, glyphBrightness, iconSized(theme::primary, 22), alpha);
+    Box icon = glyph(glyphBrightness, 22, theme::primary).wide(40).tall(40);
+    if (volume)
+        icon = roundButton({ControlKind::Mute, "out"}, 40, volumeGlyph(level, muted || !output), 20, muted ? theme::surfaceContainerHighest : theme::primaryContainer,
+                           muted ? theme::onSurfaceVariant : theme::onPrimaryContainer, there, muted ? theme::shapeMd : 20);
+    return row(std::move(icon),
+               Box([=, this](const Rect& r) {
+                   b.slider(r, level, muted, {ControlKind::Level, volume ? "out" : "bright"}, theme::primary, theme::surfaceContainerHighest, 16, alpha, there);
+               }).tall(36).grow(),
+               words(there ? percentage(level) : "--", text(theme::weightText, theme::onSurface), 1, false).wide(44))
+        .spaced(10).tall(levelRowHeight);
+}
+
+Box HubBuilder::tiles() {
+    const BluetoothState& bt = hub.bluetooth;
+    std::string btStatus = !bt.available ? "No adapter" : !bt.powered ? "Off" : "On";
+    if (bt.available && bt.powered) {
+        const auto connected = std::ranges::count_if(bt.devices, &BluetoothState::Device::connected);
+        if (connected == 1) btStatus = std::ranges::find_if(bt.devices, &BluetoothState::Device::connected)->name;
+        if (connected > 1) btStatus = std::to_string(connected) + " connected";
     }
-    const Control slider{ControlKind::Level, volume ? "out" : "bright"};
-    const Rect area = at(hubMargin + 60, y + 12, hubInner - 60 - 64, 36, dx);
-    b.slider(area, level, muted, slider, theme::primary, theme::surfaceContainerHighest, 16,
-             alpha, !volume || output != nullptr);
-    label(at(hubMargin + hubInner - 10 - 44, y, 44, hubRow, dx),
-          volume && !output ? "--" : percentage(level), text(theme::weightText, theme::onSurface),
-          alpha);
+    const WifiState& wf = hub.wifi;
+    const auto* active = wf.active();
+    std::string wifiStatus = !wf.available ? "Unavailable" : !wf.enabled ? "Off" : "On";
+    if (wf.available && wf.enabled) {
+        if (wf.connecting()) wifiStatus = "Connecting\u2026";
+        else if (active) wifiStatus = active->ssid;
+    }
+    // A cable counts when no Wi-Fi is in use, and a VPN is worth knowing about either way.
+    const bool byCable = hub.links.wired() && !active;
+    if (byCable) wifiStatus = "Wired";
+    else if (!wf.available && !hub.links.links.empty()) wifiStatus = "Not connected";
+    if (hub.links.vpn()) wifiStatus += " \u00b7 VPN";
+    const char* wifiIcon = byCable                        ? glyphCable
+                           : !wf.available || !wf.enabled ? glyphWifiOff
+                           : active                       ? wifiGlyph(active->strength, false)
+                                                          : glyphWifi;
+    const auto pair = [](Box left, Box right) { return row(std::move(left).grow(), std::move(right).grow()).spaced(hubGap); };
+    return column(pair(tile("wifi", wifiIcon, wf.available && !byCable ? "Wi-Fi" : "Network", wifiStatus, hub.tiles[0], wf.available || !hub.links.links.empty()),
+                       tile("bluetooth", bt.available && bt.powered ? theme::glyphBluetooth : theme::glyphBluetoothOff, "Bluetooth", btStatus, hub.tiles[1],
+                            bt.available)),
+                  pair(tile("dnd", hub.dnd ? glyphBellOff : glyphBell, "Do not disturb", hub.dnd ? "On" : "Off", hub.tiles[2], true),
+                       tile("night", glyphNight, "Night mode", hub.night ? "On" : "Off", hub.tiles[3], true)),
+                  pair(tile("game", theme::glyphGamepad, "Game mode", hub.gameAuto ? "On (fullscreen)" : hub.game ? "On" : "Off", hub.tiles[4], true),
+                       tile("caffeine", theme::glyphCoffee, "Caffeine", !hub.caffeineAvailable ? "Unavailable" : hub.caffeine ? "On" : "Off", hub.tiles[5],
+                            hub.caffeineAvailable))
+                      .leaves(7))
+        .spaced(hubGap);
 }
 
 // A quick toggle: it fills and rounds more while on.
-void HubBuilder::tile(const Rect& r, const char* id, const char* glyph, const std::string& title,
-                      const std::string& status, float on, bool enabled, float alpha) {
-    const Control control{ControlKind::Tile, id};
+Box HubBuilder::tile(const char* id, const char* icon, const std::string& title, const std::string& status, float on, bool enabled) {
     const float t = clamp01(on);
-    const theme::Color color = theme::mix(theme::surfaceContainerHigh, theme::primaryContainer, t);
-    const theme::Color content = theme::mix(theme::onSurface, theme::onPrimaryContainer, t);
-    const float radius = b.pressedRadius(control, lerp(cardRadius, theme::shapeXl, t),
-                                         theme::shapeSm);
-    if (enabled) {
-        button(control, r, radius, color, content, alpha);
-    } else {
-        shape(r, radius, faded(color, alpha));
-    }
+    const theme::Color ink = theme::mix(theme::onSurface, theme::onPrimaryContainer, t);
     const float dim = enabled ? 1.0f : 0.5f;
-    const theme::Color iconColor =
-        theme::mix(theme::onSurfaceVariant, theme::onPrimaryContainer, t);
-    label({r.x + 14, r.y, 30, r.height}, glyph, iconSized(iconColor, 22), alpha * dim);
-    label({r.x + 52, r.y + 15, r.width - 52 - 10, 20}, title, text(theme::weightBold, content),
-          alpha * dim, true);
-    label({r.x + 52, r.y + 35, r.width - 52 - 10, 18}, status,
-          text(theme::weightText, content, theme::textSm), alpha * 0.8f * dim, true);
+    return pressed(entry(glyph(icon, 22, theme::mix(theme::onSurfaceVariant, theme::onPrimaryContainer, t), dim).wide(30), 8,
+                         words(title, text(theme::weightBold, ink), dim), words(status, text(theme::weightText, ink, theme::textSm), 0.8f * dim).tall(18),
+                         15, 0, {}, 0)
+                       .padded(0, 10, 0, 14).tall(hubTile),
+                   {ControlKind::Tile, id}, lerp(cardRadius, theme::shapeXl, t), theme::mix(theme::surfaceContainerHigh, theme::primaryContainer, t), ink, enabled);
 }
 
-// The player, over its cover blurred and dimmed. Returns its height.
-float HubBuilder::playerCard(float y, float alpha, float dx) {
-    const MediaState& now = hub.media;
-    if (!now.available) return 0;
-    const bool chips = now.players.size() > 1 && !cut.players;
-    const float cardHeight = playerHeight();
-    const Rect card = at(hubMargin, y, hubInner, cardHeight, dx);
-    const theme::Color accent = hub.tint ? hub.tint->accent : theme::primary;
-    const theme::Color onAccent = hub.tint ? hub.tint->base : theme::onPrimary;
-    const theme::Color shade = hub.tint ? hub.tint->base : theme::surfaceContainerHigh;
-
-    shape(card, cardRadius, faded(theme::surfaceContainerHigh, alpha));
-    // The blurred cover is a picture; pictures come after a layer's shapes, so
-    // it gets a layer of its own and what lies over it another.
-    layerTo(&b.scene.status);
-    if (hub.blurred) b.scene.status.pictures.push_back({card, cardRadius, hub.blurred, alpha, true});
-    layerTo(&b.scene.deviceList);
-    shape(card, cardRadius, faded(shade, (hub.blurred ? 0.62f : 0.0f) * alpha));
-
-    const float left = hubMargin + 16;
-    const float width = hubInner - 32;
-    float row = y + 16;
-    if (chips) {
-        float x = left;
-        for (const MediaState::Player& player : now.players) {
-            const float chipWidth = 28 + static_cast<float>(player.name.size()) * 7.0f;
-            if (x + chipWidth > left + width) break;
-            const Control control{ControlKind::Player, player.id};
-            const theme::Color color =
-                player.selected ? faded(accent, 0.24f) : faded(theme::onSurface, 0.08f);
-            const theme::Color content = player.selected ? accent : theme::onSurfaceVariant;
-            const Rect rect = at(x, row, chipWidth, 28, dx);
-            button(control, rect, b.pressedRadius(control, 14, theme::shapeSm), color, content,
-                   alpha);
-            label(rect, player.name, text(theme::weightText, content, theme::textSm), alpha);
-            x += chipWidth + 8;
-        }
-        row += 28 + 14;
-    }
-
-    // Cover, title and, under it, the artist, or the line being sung. With lyrics the
-    // title moves up to leave room for a line that wraps to two rows.
-    const Rect cover = at(left, row, 84, 84, dx);
-    if (now.art) {
-        b.layer->pictures.push_back({cover, theme::shapeLg, now.art, alpha});
-    } else {
-        shape(cover, theme::shapeLg, faded(theme::primaryContainer, alpha));
-        label(cover, theme::glyphMusic, iconSized(theme::onPrimaryContainer, 30), alpha);
-    }
-    const float textX = left + 84 + 16;
-    const float textWidth = left + width - textX;
-    const LyricView& lyric = hub.lyric;
-    label(at(textX, row + (lyric.loaded ? 9 : 18), textWidth, 24, dx),
-          now.title.empty() ? "Nothing playing" : now.title,
-          text(theme::weightBold, theme::onSurface, 17), alpha, true);
-    if (lyric.loaded) {
-        // Words already sung are bright; the rest waits in the muted colour.
-        TextStyle line = text(theme::weightText, lyric.wordLit && !lyric.text.empty()
-                                                     ? theme::onSurfaceVariant
-                                                     : accent);
-        line.maxLines = 2;
-        if (lyric.wordLit) {
-            line.litBytes = lyric.litBytes;
-            line.litColor = accent;
-        }
-        label(at(textX, row + 36, textWidth, 40, dx),
-              lyric.text.empty() ? now.artist : lyric.text, line, alpha, true);
-    } else {
-        label(at(textX, row + 46, textWidth, 20, dx), now.artist, text(theme::weightText, accent),
-              alpha, true);
-    }
-    row += 84 + 14;
-
-    // The progress bar and the times.
-    const bool known = now.length > 0;
-    const double shown = hub.scrub ? *hub.scrub * now.length : now.position;
-    const float fraction =
-        known ? static_cast<float>(std::clamp(shown / now.length, 0.0, 1.0)) : 0.0f;
-    b.progress(at(left, row, width, 20, dx), fraction, known, now.canSeek && known, alpha, accent,
-               faded(theme::onSurface, 0.2f));
-    const TextStyle small = text(theme::weightText, theme::onSurfaceVariant, theme::textSm);
-    label(at(left, row + 20, 70, 16, dx), duration(shown), small, alpha, true);
-    // Text cannot be set against a right edge, so its box is as wide as the digits and colons are.
-    const std::string whole = known ? duration(now.length) : "--:--";
-    float wide = 0;
-    for (const char c : whole) wide += c == ':' ? 3.4f : 7.2f;
-    label(at(left + width - wide, row + 20, wide + 4, 16, dx), whole, small, alpha, true);
-    row += 36 + 14;
-
-    // Shuffle, previous, play or pause, next, repeat.
-    const float centre = left + width / 2;
-    const auto transport = [&](const Control& control, float cx, float size, bool enabled,
-                               float radius, theme::Color color, theme::Color content,
-                               const char* glyph, int glyphSize) {
-        const Rect rect = at(cx - size / 2, row + (56 - size) / 2, size, size, dx);
-        if (enabled) {
-            button(control, rect, radius, color, content, alpha);
-            label(rect, glyph, iconSized(content, glyphSize), alpha);
-        } else {
-            label(rect, glyph, iconSized(content, glyphSize), alpha * 0.38f);
-        }
+// The phone on the main page: how it is doing, and what is wanted of it most.
+Box HubBuilder::phoneCard() {
+    const PhoneDevice* device = hub.phone.main();
+    const auto asks = std::ranges::find(hub.phone.devices, PhoneDevice::Pairing::Asks, &PhoneDevice::pairing);
+    if (asks != hub.phone.devices.end()) device = &*asks;
+    const bool here = device && device->connected();
+    std::vector<Box> actions;
+    const auto act = [&](const char* verb, const char* icon, bool can) {
+        if (can)
+            actions.push_back(roundButton({ControlKind::PhoneAction, std::string(verb) + ":" + device->id}, 38, icon, 18, theme::surfaceContainerHighest, theme::onSurface));
     };
-    const Control previous{ControlKind::Previous}, play{ControlKind::Play},
-        next{ControlKind::Next}, shuffle{ControlKind::Shuffle}, repeat{ControlKind::Repeat};
-    const theme::Color none{0, 0, 0, 0};
-    // Sizes and the 8 px gaps are bar-new's.
-    transport(shuffle, centre - 105, 38, true, b.pressedRadius(shuffle, 19, theme::shapeSm), none,
-              now.shuffle ? accent : theme::onSurfaceVariant, theme::glyphShuffle, 18);
-    transport(previous, centre - 57, 42, now.canPrevious,
-              b.pressedRadius(previous, 21, theme::shapeSm), none, theme::onSurface,
-              theme::glyphPrev, 20);
-    transport(play, centre, 56, now.canToggle,
-              b.pressedRadius(play, lerp(18, 28, clamp01(b.ui.playing())), theme::shapeSm),
-              accent, onAccent, now.playing ? theme::glyphPause : theme::glyphPlay, 26);
-    transport(next, centre + 57, 42, now.canNext, b.pressedRadius(next, 21, theme::shapeSm), none,
-              theme::onSurface, theme::glyphNext, 20);
-    transport(repeat, centre + 105, 38, true, b.pressedRadius(repeat, 19, theme::shapeSm), none,
-              now.repeat != 0 ? accent : theme::onSurfaceVariant,
-              now.repeat == 2 ? theme::glyphRepeatOnce : theme::glyphRepeat, 18);
-    layerTo(nullptr);
-    return cardHeight;
+    act("ring", "\U000F009E", here && device->rings);
+    act("files", "\U000F0552", here && device->takesFiles);
+    act("clipboard", "\U000F014C", here && device->takesClipboard);
+    return pressed(entry(glyph(device ? phoneGlyph(device->kind) : theme::glyphPhone, 22, here ? theme::primary : theme::onSurfaceVariant).wide(30), 8,
+                         words(device ? device->name : "Phone", text(theme::weightBold, theme::onSurface)),
+                         words(device ? phoneStatus(*device) : "Pair one with KDE Connect", text(theme::weightText, theme::onSurfaceVariant, theme::textSm)).tall(18),
+                         11, 0, when(!actions.empty(), [&] { return row(std::move(actions)).spaced(6); }), 10)
+                       .padded(0, 11, 0, 14).tall(hubRow),
+                   {ControlKind::PhoneCard}, cardRadius, theme::surfaceContainerHigh, theme::onSurface);
 }
 
 // Processor, memory and graphics card: a figure, a line of detail and a graph of the last
 // seconds each. A card the machine has no figure for (no graphics card we can read) is left out.
-void HubBuilder::systemCard(float y, float alpha, float dx) {
+Box HubBuilder::systemCard() {
     const SystemStats& stats = *hub.system;
-    const Rect card = at(hubMargin, y, hubInner, systemHeight, dx);
-    shape(card, cardRadius, faded(theme::surfaceContainerHigh, alpha));
-    struct Column {
-        const char* name;
-        bool known;
-        float value;
-        std::string detail;
-        const std::deque<float>* history;
-        theme::Color accent;
-    };
     const auto temp = [](int celsius) { return celsius >= 0 ? std::format("{}\u00b0C", celsius) : std::string(); };
-    std::vector<Column> columns;
-    columns.push_back({"CPU", stats.cpuKnown, stats.cpu, temp(stats.cpuTemp), &stats.cpuHistory, theme::primary});
-    columns.push_back({"RAM", stats.memKnown, stats.mem,
-                       stats.memKnown ? std::format("{:.1f} / {:.0f} GB", stats.memUsed, stats.memTotal) : "",
-                       &stats.memHistory, theme::tertiary});
-    if (stats.gpuKnown) {
-        std::string detail = temp(stats.gpuTemp);
-        if (stats.vramTotal > 0) {
-            if (!detail.empty()) detail += " \u00b7 ";
-            detail += std::format("{:.1f} GB", stats.vramUsed);
-        }
-        columns.push_back({"GPU", true, stats.gpu, detail, &stats.gpuHistory, theme::tnGreen});
-    }
-    const float pad = 14, gap = 12;
-    const float each = (card.width - 2 * pad - gap * static_cast<float>(columns.size() - 1)) /
-                       static_cast<float>(columns.size());
-    for (std::size_t i = 0; i < columns.size(); ++i) {
-        const Column& column = columns[i];
-        const float x = hubMargin + pad + static_cast<float>(i) * (each + gap);
-        label(at(x, y + 9, each, 16, dx), column.name,
-              text(theme::weightBold, column.accent, theme::textSm), alpha, true);
-        label(at(x, y + 25, each, 26, dx),
-              column.known ? std::format("{}%", static_cast<int>(std::lround(column.value * 100))) : "--",
-              text(theme::weightBold, theme::onSurface, 20), alpha, true);
-        label(at(x, y + 51, each, 14, dx), column.detail,
-              text(theme::weightText, theme::onSurfaceVariant, theme::textSm - 1), alpha, true);
+    const auto part = [&](const char* name, bool known, float value, const std::string& detail, const std::deque<float>& history, theme::Color accent) {
         // The last samples as thin columns, newest at the right.
-        const float graphTop = y + 69, graphHeight = 20;
-        const std::size_t slots = SystemStats::history;
-        const float step = each / static_cast<float>(slots);
-        const std::size_t have = column.history->size();
-        shape(at(x, graphTop + graphHeight - 1, each, 1, dx), 0.5f, faded(theme::outlineVariant, alpha));
-        for (std::size_t k = 0; k < have; ++k) {
-            const float value = std::clamp((*column.history)[k], 0.0f, 1.0f);
-            const float bar = std::max(2.0f, value * graphHeight);
-            const std::size_t slot = slots - have + k;
-            shape(at(x + static_cast<float>(slot) * step, graphTop + graphHeight - bar, std::max(1.0f, step - 1), bar, dx), 1,
-                  faded(column.accent, alpha * (0.45f + 0.55f * value)));
-        }
-    }
-}
-
-// The phone on the main page: how it is doing, and what is wanted of it most.
-float HubBuilder::phoneCard(float y, float alpha, float dx) {
-    if (!hub.phone.installed) return 0;
-    const PhoneDevice* device = hub.phone.main();
-    const auto asks = std::ranges::find(hub.phone.devices, PhoneDevice::Pairing::Asks, &PhoneDevice::pairing);
-    if (asks != hub.phone.devices.end()) device = &*asks;
-    const Control card{ControlKind::PhoneCard};
-    const Rect rect = at(hubMargin, y, hubInner, hubRow, dx);
-    button(card, rect, b.pressedRadius(card, cardRadius, theme::shapeSm), theme::surfaceContainerHigh, theme::onSurface, alpha);
-    const bool here = device && device->connected();
-    label(at(hubMargin + 14, y, 30, hubRow, dx), device ? phoneGlyph(device->kind) : theme::glyphPhone,
-          iconSized(here ? theme::primary : theme::onSurfaceVariant, 22), alpha);
-    struct Do {
-        const char *verb, *glyph;
-        bool can;
+        Box graph([this, &history, accent](const Rect& r) {
+            const std::size_t slots = SystemStats::history, have = history.size();
+            const float step = r.width / static_cast<float>(slots);
+            shape({r.x, r.y + r.height - 1, r.width, 1}, 0.5f, faded(theme::outlineVariant, alpha));
+            for (std::size_t k = 0; k < have; ++k) {
+                const float share = std::clamp(history[k], 0.0f, 1.0f), bar = std::max(2.0f, share * r.height);
+                shape({r.x + static_cast<float>(slots - have + k) * step, r.y + r.height - bar, std::max(1.0f, step - 1), bar}, 1,
+                      faded(accent, alpha * (0.45f + 0.55f * share)));
+            }
+        });
+        return column(words(name, text(theme::weightBold, accent, theme::textSm)).tall(16),
+                      words(known ? std::format("{}%", static_cast<int>(std::lround(value * 100))) : "--", text(theme::weightBold, theme::onSurface, 20)).tall(26),
+                      words(detail, text(theme::weightText, theme::onSurfaceVariant, theme::textSm - 1)).tall(14), Box().tall(4), std::move(graph).tall(20))
+            .grow();
     };
-    const Do all[] = {{"ring", "\U000F009E", here && device->rings}, {"files", "\U000F0552", here && device->takesFiles}, {"clipboard", "\U000F014C", here && device->takesClipboard}};
-    float x = hubMargin + hubInner - 11;
-    for (auto it = std::rbegin(all); it != std::rend(all); ++it) {
-        if (!it->can) continue;
-        x -= 38;
-        const Control act{ControlKind::PhoneAction, std::string(it->verb) + ":" + device->id};
-        const Rect r = at(x, y + 11, 38, 38, dx);
-        button(act, r, b.pressedRadius(act, 19, theme::shapeSm), theme::surfaceContainerHighest, theme::onSurface, alpha);
-        label(r, it->glyph, iconSized(theme::onSurface, 18), alpha);
-        x -= 6;
-    }
-    const float room = x - 4 - (hubMargin + 52);
-    label(at(hubMargin + 52, y + 11, room, 20, dx), device ? device->name : "Phone", text(theme::weightBold, theme::onSurface), alpha, true);
-    label(at(hubMargin + 52, y + 31, room, 18, dx), device ? phoneStatus(*device) : "Pair one with KDE Connect",
-          text(theme::weightText, theme::onSurfaceVariant, theme::textSm), alpha, true);
-    return hubRow + hubGap;
+    std::string gpu = temp(stats.gpuTemp);
+    if (stats.vramTotal > 0) gpu += (gpu.empty() ? "" : " \u00b7 ") + std::format("{:.1f} GB", stats.vramUsed);
+    return filled(row(part("CPU", stats.cpuKnown, stats.cpu, temp(stats.cpuTemp), stats.cpuHistory, theme::primary),
+                      part("RAM", stats.memKnown, stats.mem, stats.memKnown ? std::format("{:.1f} / {:.0f} GB", stats.memUsed, stats.memTotal) : "", stats.memHistory,
+                           theme::tertiary),
+                      when(stats.gpuKnown, [&] { return part("GPU", true, stats.gpu, gpu, stats.gpuHistory, theme::tnGreen); }))
+                      .spaced(12).padded(9, 14, 7, 14),
+                  cardRadius, theme::surfaceContainerHigh);
 }
 
-// Sticks and memory cards: open one, or have it ready to be unplugged. Returns the height it took.
-float HubBuilder::drivesCard(float y, float alpha, float dx) {
-    if (hub.drives.empty()) return 0;
-    constexpr float row = driveRow;
-    const std::size_t count = std::min(hub.drives.size(), cut.drives);
-    const float cardHeight = drivesHeight();
-    shape(at(hubMargin, y, hubInner, cardHeight, dx), cardRadius, faded(theme::surfaceContainerHigh, alpha));
-    for (std::size_t i = 0; i < count; ++i) {
-        const HubState::DriveRow& drive = hub.drives[i];
-        const float top = y + 4 + static_cast<float>(i) * row;
-        label(at(hubMargin + 14, top, 30, row, dx), glyphDrive, iconSized(theme::primary, 22), alpha);
+// Sticks and memory cards: open one, or have it ready to be unplugged.
+Box HubBuilder::drivesCard() {
+    std::vector<Box> rows;
+    for (const HubState::DriveRow& drive : hub.drives | std::views::take(4)) {
         const float dim = drive.volume.busy ? 0.6f : 1.0f;
-        label(at(hubMargin + 52, top + 8, hubInner - 52 - 100, 20, dx), drive.volume.name, text(theme::weightBold, theme::onSurface),
-              alpha * dim, true);
-        label(at(hubMargin + 52, top + 27, hubInner - 52 - 100, 18, dx), drive.detail,
-              text(theme::weightText, theme::onSurfaceVariant, theme::textSm), alpha * dim, true);
-        if (drive.volume.busy) continue;
-        const float right = hubMargin + hubInner - 10;
-        if (drive.last) {
-            const Control eject{ControlKind::DriveEject, drive.volume.drive};
-            const Rect r = at(right - 38, top + 7, 38, 38, dx);
-            button(eject, r, b.pressedRadius(eject, 19, theme::shapeSm), theme::surfaceContainerHighest, theme::onSurface, alpha);
-            label(r, glyphEject, iconSized(theme::onSurface, 18), alpha);
+        std::vector<Box> actions;
+        if (!drive.volume.busy) {
+            actions.push_back(roundButton({ControlKind::DriveOpen, drive.volume.id}, 38, glyphOpenFolder, 18, theme::primaryContainer, theme::onPrimaryContainer));
+            if (drive.last)
+                actions.push_back(roundButton({ControlKind::DriveEject, drive.volume.drive}, 38, glyphEject, 18, theme::surfaceContainerHighest, theme::onSurface));
         }
-        const Control open{ControlKind::DriveOpen, drive.volume.id};
-        const Rect r = at(right - 38 - 6 - 38, top + 7, 38, 38, dx);
-        button(open, r, b.pressedRadius(open, 19, theme::shapeSm), theme::primaryContainer, theme::onPrimaryContainer, alpha);
-        label(r, glyphOpenFolder, iconSized(theme::onPrimaryContainer, 18), alpha);
+        rows.push_back(entry(glyph(glyphDrive, 22, theme::primary).wide(30), 8, words(drive.volume.name, text(theme::weightBold, theme::onSurface), dim),
+                             words(drive.detail, text(theme::weightText, theme::onSurfaceVariant, theme::textSm), dim).tall(18), 8, -1,
+                             row(std::move(actions)).spaced(6).wide(82), 8)
+                           .tall(driveRow).leaves(rows.empty() ? 0 : 3));
     }
-    return cardHeight + hubGap;
+    return filled(column(std::move(rows)).padded(4, 10, 4, 14), cardRadius, theme::surfaceContainerHigh);
 }
 
-float HubBuilder::playerHeight() const {
-    if (!hub.media.available) return 0;
-    const bool chips = hub.media.players.size() > 1 && !cut.players;
-    return 16 + (chips ? 28 + 14 : 0) + 84 + 14 + 36 + 14 + 56 + 16;
-}
+// The player, over its cover blurred and dimmed.
+Box HubBuilder::playerCard() {
+    const MediaState& now = hub.media;
+    const theme::Color accent = hub.tint ? hub.tint->accent : theme::primary;
+    const theme::Color onAccent = hub.tint ? hub.tint->base : theme::onPrimary;
+    const theme::Color shade = hub.tint ? hub.tint->base : theme::surfaceContainerHigh;
 
-float HubBuilder::drivesHeight() const {
-    return hub.drives.empty() ? 0 : static_cast<float>(std::min(hub.drives.size(), cut.drives)) * driveRow + 8;
-}
+    std::vector<Box> players;
+    for (const MediaState::Player& player : now.players) {
+        const theme::Color ink = player.selected ? accent : theme::onSurfaceVariant;
+        players.push_back(chip({ControlKind::Player, player.id}, player.name, 28 + static_cast<float>(player.name.size()) * 7.0f, 28,
+                               player.selected ? faded(accent, 0.24f) : faded(theme::onSurface, 0.08f), ink, theme::weightText));
+    }
 
-// Decides what to leave out so that the cards from `y` on, and the notifications' heading, end above the panel's edge.
-void HubBuilder::makeRoom(float y) {
-    const auto fits = [&] {
-        float end = y;
-        if (hub.phone.installed && !cut.phone) end += hubRow + hubGap;
-        if (hub.system && !cut.system) end += systemHeight + hubGap;
-        if (const float drives = drivesHeight(); drives > 0) end += drives + hubGap;
-        if (const float player = playerHeight(); player > 0) end += player + hubGap;
-        return end + 6 + 32 + hubMargin <= height;
+    Box cover([this, &now](const Rect& r) {
+        if (now.art) {
+            b.layer->pictures.push_back({r, theme::shapeLg, now.art, alpha});
+        } else {
+            shape(r, theme::shapeLg, faded(theme::primaryContainer, alpha));
+            label(r, theme::glyphMusic, iconSized(theme::onPrimaryContainer, 30), alpha);
+        }
+    });
+    // Title and, under it, the artist, or the line being sung, for which the title moves up: it may wrap to two rows.
+    const LyricView& lyric = hub.lyric;
+    TextStyle line = text(theme::weightText, accent);
+    if (lyric.loaded) {
+        line.maxLines = 2;
+        if (lyric.wordLit) {
+            // Words already sung are bright; the rest waits in the muted colour.
+            if (!lyric.text.empty()) line.color = theme::onSurfaceVariant;
+            line.litBytes = lyric.litBytes;
+            line.litColor = accent;
+        }
+    }
+    Box song = column(words(now.title.empty() ? "Nothing playing" : now.title, text(theme::weightBold, theme::onSurface, 17)).tall(24),
+                      words(lyric.loaded && !lyric.text.empty() ? lyric.text : now.artist, line).tall(lyric.loaded ? 40 : 20))
+                   .spaced(lyric.loaded ? 3 : 4).padded(lyric.loaded ? 9 : 18, 0, 0, 0).grow();
+
+    // The progress bar and the times.
+    const bool known = now.length > 0;
+    const double shown = hub.scrub ? *hub.scrub * now.length : now.position;
+    const float fraction = known ? static_cast<float>(std::clamp(shown / now.length, 0.0, 1.0)) : 0.0f;
+    const TextStyle small = text(theme::weightText, theme::onSurfaceVariant, theme::textSm);
+    // Text cannot be set against a right edge, so its box is as wide as the digits and colons are.
+    const std::string whole = known ? duration(now.length) : "--:--";
+    float wide = 0;
+    for (const char c : whole) wide += c == ':' ? 3.4f : 7.2f;
+    Box progress = column(Box([=, this, &now](const Rect& r) { b.progress(r, fraction, known, now.canSeek && known, alpha, accent, faded(theme::onSurface, 0.2f)); }).tall(20),
+                          row(words(duration(shown), small).wide(70), space(), words(whole, small).wide(wide + 4)).padded(0, -4, 0, 0).tall(16));
+
+    const auto transport = [&](ControlKind kind, float size, bool enabled, float resting, theme::Color color, theme::Color ink, const char* icon, float iconSize) {
+        // One that cannot be used has no shape.
+        if (!enabled) return glyph(icon, iconSize, ink, 0.38f).wide(size).tall(size);
+        return roundButton({kind}, size, icon, iconSize, color, ink, true, resting);
     };
-    cut = {};
-    if (!fits()) cut.system = true;
-    if (!fits()) cut.players = true;
-    if (!fits()) cut.drives = 1;
-    if (!fits()) cut.phone = true;
-}
+    const theme::Color none{0, 0, 0, 0};
+    Box controls = row(space(),
+                       transport(ControlKind::Shuffle, 38, true, 19, none, now.shuffle ? accent : theme::onSurfaceVariant, theme::glyphShuffle, 18),
+                       transport(ControlKind::Previous, 42, now.canPrevious, 21, none, theme::onSurface, theme::glyphPrev, 20),
+                       transport(ControlKind::Play, 56, now.canToggle, lerp(18, 28, clamp01(b.ui.playing())), accent, onAccent,
+                                 now.playing ? theme::glyphPause : theme::glyphPlay, 26),
+                       transport(ControlKind::Next, 42, now.canNext, 21, none, theme::onSurface, theme::glyphNext, 20),
+                       transport(ControlKind::Repeat, 38, true, 19, none, now.repeat != 0 ? accent : theme::onSurfaceVariant,
+                                 now.repeat == 2 ? theme::glyphRepeatOnce : theme::glyphRepeat, 18),
+                       space())
+                       .spaced(8).tall(56);
 
-void HubBuilder::mainPage(float alpha, float dx) {
-    float y = hubMargin;
-    banner(y, alpha, dx);
-    y += hubBanner + hubGap;
-    y += levels(y, alpha, dx) + hubGap;
-
-    const float half = (hubInner - hubGap) / 2;
-    const BluetoothState& bt = hub.bluetooth;
-    std::string btStatus = !bt.available ? "No adapter" : !bt.powered ? "Off" : "On";
-    if (bt.available && bt.powered) {
-        int connected = 0;
-        const BluetoothState::Device* first = nullptr;
-        for (const auto& device : bt.devices) {
-            if (!device.connected) continue;
-            if (!first) first = &device;
-            ++connected;
-        }
-        if (connected == 1) btStatus = first->name;
-        if (connected > 1) btStatus = std::to_string(connected) + " connected";
-    }
-    const Rect wifi = at(hubMargin, y, half, hubTile, dx);
-    const Rect bluetooth = at(hubMargin + half + hubGap, y, half, hubTile, dx);
-    const Rect dnd = at(hubMargin, y + hubTile + hubGap, half, hubTile, dx);
-    const Rect night = at(hubMargin + half + hubGap, y + hubTile + hubGap, half, hubTile, dx);
-    const WifiState& wf = hub.wifi;
-    std::string wifiStatus = !wf.available ? "Unavailable" : !wf.enabled ? "Off" : "On";
-    if (wf.available && wf.enabled) {
-        if (const auto* busy = wf.connecting()) {
-            wifiStatus = "Connecting\u2026";
-            (void)busy;
-        } else if (const auto* active = wf.active()) {
-            wifiStatus = active->ssid;
-        }
-    }
-    // A cable counts when no Wi-Fi is in use, and a VPN is worth knowing about either way.
-    const LinksState::Link* cable = hub.links.wired();
-    const bool byCable = cable && !wf.active();
-    if (byCable) wifiStatus = "Wired";
-    else if (!wf.available && !hub.links.links.empty()) wifiStatus = "Not connected";
-    if (hub.links.vpn()) wifiStatus += " \u00b7 VPN";
-    const auto* wifiActive = wf.active();
-    tile(wifi, "wifi",
-         byCable                      ? glyphCable
-         : !wf.available || !wf.enabled ? glyphWifiOff
-         : wifiActive                 ? wifiGlyph(wifiActive->strength, false)
-                                      : glyphWifi,
-         wf.available && !byCable ? "Wi-Fi" : "Network", wifiStatus, hub.tiles[0], wf.available || !hub.links.links.empty(), alpha);
-    tile(bluetooth, "bluetooth",
-         bt.available && bt.powered ? theme::glyphBluetooth : theme::glyphBluetoothOff,
-         "Bluetooth", btStatus, hub.tiles[1], bt.available, alpha);
-    tile(dnd, "dnd", hub.dnd ? glyphBellOff : glyphBell, "Do not disturb",
-         hub.dnd ? "On" : "Off", hub.tiles[2], true, alpha);
-    tile(night, "night", glyphNight, "Night mode", hub.night ? "On" : "Off", hub.tiles[3], true,
-         alpha);
-    const float third = y + 2 * (hubTile + hubGap);
-    tile(at(hubMargin, third, half, hubTile, dx), "game", theme::glyphGamepad, "Game mode",
-         hub.gameAuto ? "On (fullscreen)" : hub.game ? "On" : "Off", hub.tiles[4], true, alpha);
-    tile(at(hubMargin + half + hubGap, third, half, hubTile, dx), "caffeine", theme::glyphCoffee,
-         "Caffeine", !hub.caffeineAvailable ? "Unavailable" : hub.caffeine ? "On" : "Off", hub.tiles[5],
-         hub.caffeineAvailable, alpha);
-    y += 3 * hubTile + 3 * hubGap;
-
-    makeRoom(y);
-    if (!cut.phone) y += phoneCard(y, alpha, dx);
-    if (hub.system && !cut.system) {
-        systemCard(y, alpha, dx);
-        y += systemHeight + hubGap;
-    }
-    y += drivesCard(y, alpha, dx);
-    const float player = playerCard(y, alpha, dx);
-    if (player > 0) y += player + hubGap;
-    notifications(y + 6, alpha, dx);
+    return column(when(players.size() > 1, [&] { return row(std::move(players)).spaced(8).clipped().tall(28).leaves(2); }),
+                  row(std::move(cover).wide(84), std::move(song)).spaced(16).tall(84), std::move(progress).leaves(6), std::move(controls))
+        .spaced(14).padded(16)
+        .drawn([=, this](const Rect& r) {
+            shape(r, cardRadius, faded(theme::surfaceContainerHigh, alpha));
+            // The blurred cover is a picture; pictures come after a layer's shapes, so
+            // it gets a layer of its own and what lies over it another.
+            layerTo(&b.scene.status);
+            if (hub.blurred) b.scene.status.pictures.push_back({r, cardRadius, hub.blurred, alpha, true});
+            layerTo(&b.scene.deviceList);
+            shape(r, cardRadius, faded(shade, (hub.blurred ? 0.62f : 0.0f) * alpha));
+        })
+        .then([this] { layerTo(nullptr); });
 }
 
 // The power menu scales in from its top right corner, over everything.

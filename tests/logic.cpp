@@ -19,6 +19,7 @@
 #include "files.hpp"
 #include "ical.hpp"
 #include "loop.hpp"
+#include "scene/layout.hpp"
 #include "lyrics.hpp"
 #include "palette.hpp"
 #include "programname.hpp"
@@ -390,6 +391,54 @@ void rounds() {
     CHECK(millisecondsUntil(std::chrono::steady_clock::now() - std::chrono::hours(1)) == 0);
 }
 
+// Boxes find their places, and leave when there is no room.
+void boxes() {
+    using namespace drawing;
+    std::string drawn;
+    const auto note = [&](const char* name) {
+        return Box([&drawn, name](const Rect& r) { drawn += std::format("{} {} {} {} {}; ", name, r.x, r.y, r.width, r.height); });
+    };
+    const auto put = [&](Box box, const Rect& at) {
+        drawn.clear();
+        box.fit(at.height);
+        box.place(at);
+        return drawn;
+    };
+    // What grows shares what the others and the gaps leave; what has a height is in the middle.
+    CHECK(put(row(note("a").wide(20).tall(10), note("b").grow(1), note("c").grow(3)).spaced(5).padded(5), {100, 0, 120, 40}) ==
+          "a 105 15 20 10; b 130 5 20 30; c 155 5 60 30; ");
+    // A box is drawn before what is in it.
+    CHECK(put(column(note("a").tall(10), note("b").tall(20).wide(8).side(Box::Side::End)).drawn([&](const Rect&) { drawn += "under; "; }), {0, 0, 50, 90}) ==
+          "under; a 0 0 50 10; b 42 10 8 20; ");
+    // One that is not there takes no gap.
+    CHECK(put(column(note("a").tall(10), when(false, [&] { return note("b").tall(10); }), note("c").tall(10)).spaced(4), {0, 0, 9, 90}) == "a 0 0 9 10; c 0 14 9 10; ");
+    // They leave in their order, however deep they are, and no more of them than it takes.
+    const auto page = [&] {
+        return column(note("a").tall(10), note("b").tall(10).leaves(2), column(note("c").tall(10), note("d").tall(10).leaves(1)), note("e").tall(10).leaves(3));
+    };
+    Box whole = page();
+    whole.fit(1000);
+    CHECK(whole.height() == 50);
+    CHECK(put(page(), {0, 0, 1, 50}) == "a 0 0 1 10; b 0 10 1 10; c 0 20 1 10; d 0 30 1 10; e 0 40 1 10; ");
+    CHECK(put(page(), {0, 0, 1, 49}) == "a 0 0 1 10; b 0 10 1 10; c 0 20 1 10; e 0 30 1 10; ");
+    CHECK(put(page(), {0, 0, 1, 30}) == "a 0 0 1 10; c 0 10 1 10; e 0 20 1 10; ");
+    CHECK(put(page(), {0, 0, 1, 5}) == "a 0 0 1 10; c 0 10 1 10; ");
+    // A row that is cut off ends before the first that does not fit.
+    CHECK(put(row(note("a").wide(10), note("b").wide(10), note("c").wide(10)).spaced(5).clipped(), {0, 0, 30, 5}) == "a 0 0 10 5; b 15 0 10 5; ");
+    // A list scrolls until its last row is in view and no further, also when its rows are not equally tall.
+    const auto list = [&](int scrolled) {
+        drawn.clear();
+        std::vector<Box> rows;
+        for (const auto& [name, tall] : {std::pair{"a", 10.0f}, {"b", 10.0f}, {"c", 30.0f}, {"d", 10.0f}}) rows.push_back(note(name).tall(tall));
+        return placeList(std::move(rows), {0, 100, 5, 45}, 2, scrolled);
+    };
+    CHECK(list(0) == 2);
+    CHECK(drawn == "a 0 100 5 10; b 0 112 5 10; ");
+    CHECK(list(9) == 2);
+    CHECK(drawn == "c 0 100 5 30; d 0 132 5 10; ");
+    CHECK(placeList({}, {0, 0, 5, 45}, 2, 3) == 0);
+}
+
 }  // namespace
 
 int main() {
@@ -416,6 +465,7 @@ int main() {
     settingsAndBackups(home);
     grid();
     rounds();
+    boxes();
 
     std::error_code error;
     fs::remove_all(home, error);

@@ -320,8 +320,9 @@ const SystemStats& stats(bool all) {
     return all ? on : off;
 }
 
-void addHub(std::vector<View>& views, const std::string& name, const std::function<void(HubState&)>& change, bool settled = true) {
-    for (const float height : {900.0f, 1380.0f}) {
+void addHub(std::vector<View>& views, const std::string& name, const std::function<void(HubState&)>& change, bool settled = true,
+            std::vector<float> heights = {900, 1380}) {
+    for (const float height : heights) {
         views.push_back({std::format("hub/{} {}", name, height), hubSurfaceWidth, height, [=] {
                              HubState s = hub();
                              change(s);
@@ -335,7 +336,7 @@ void addHub(std::vector<View>& views, const std::string& name, const std::functi
 
 void hubs(std::vector<View>& views) {
     addHub(views, "plain", [](HubState&) {});
-    addHub(views, "full", [](HubState& s) {
+    const auto full = [](HubState& s) {
         s.system = &stats(true);
         s.media = song();
         s.blurred = picture(64, 0, 90);
@@ -349,7 +350,13 @@ void hubs(std::vector<View>& views) {
         s.notes.muted = {"Discord"};
         s.notes.folded = {"Mail"};
         s.notes.silencedApps = {"Discord"};
-    });
+    };
+    // On lower screens it leaves out one thing after another.
+    addHub(views, "full", full, true, {620, 700, 760, 820, 900, 980, 1060, 1380});
+    addHub(views, "full, two players", [=](HubState& s) {
+        full(s);
+        s.media.players = {{"a", "Spotify", true}, {"b", "Zen", false}};
+    }, true, {620, 700, 760, 820, 900, 980, 1060, 1380});
     addHub(views, "song with lyric", [](HubState& s) {
         s.atBottom = true;
         s.media = song(false);
