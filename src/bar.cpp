@@ -145,7 +145,8 @@ Scene Bar::layout(Renderer&) {
         if (use.shown) use.width = app_.renderer().textWidth(use.names, privacyStyle());
         return use;
     };
-    const BarState state{.time = Clock::format(theme::clockFormat),
+    const BarState state{.scale = scale(),
+                         .time = Clock::format(theme::clockFormat),
                          .weekday = Clock::format(theme::weekdayFormat),
                          .date = Clock::format(theme::dateFormat),
                          .shortDate = Clock::format(theme::barDateFormat),

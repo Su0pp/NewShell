@@ -112,6 +112,7 @@ constexpr int agendaRows = 4;  // as many as fit
 theme::Color calendarColour(int source);
 
 struct BarState {
+    float scale = 1;  // real pixels to a logical one
     std::string time;
     std::string weekday;
     std::string date;
@@ -216,6 +217,7 @@ struct ToastCard {
 struct ToastState {
     bool atBottom = false;
     std::vector<ToastCard> cards;
+    float scale = 1;  // real pixels to a logical one
 };
 
 // The card that drops in when a new song starts.
@@ -246,6 +248,7 @@ constexpr float wifiFieldTextWidth = 220;  // room for the typed text
 
 // What the control centre shows, and how far its motion has got.
 struct HubState {
+    float scale = 1;  // real pixels to a logical one
     bool atBottom = false;
     std::string user, uptime;
     const AudioState* audio = nullptr;

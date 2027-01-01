@@ -69,7 +69,7 @@ void HubBuilder::build() {
 
 void HubBuilder::page(Box content, float shown, float dx) {
     alpha = shown;
-    shift = dx;
+    shift = dx = b.whole(dx);
     const Rect room = at(hubMargin, hubMargin, hubInner, height - 2 * hubMargin, dx);
     content.fit(room.height);
     content.place(room);

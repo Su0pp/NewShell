@@ -177,11 +177,13 @@ struct BarOptions {
     std::string popup = {};  // "", "clock", "forecast", "hours", "agenda", "media", "volume", "battery", "tray", "submenu"
     bool bottom = false, media = true, lyrics = false, big = false, pillLyric = false, busy = true, other = false;
     int line = 5;      // the lyric being sung
+    float scale = 1;
     float settle = 0;  // seconds after the popup was asked for; 0: until it rests
 };
 
 Scene bar(float width, float height, const BarOptions& o) {
     BarState s;
+    s.scale = o.scale;
     s.time = "21:48";
     s.weekday = "Saturday";
     s.date = "26 December 2026";
@@ -764,4 +766,28 @@ std::vector<View> allViews() {
     hubs(views);
     others(views);
     return views;
+}
+
+std::vector<Film> allFilms(float scale) {
+    std::vector<Film> films;
+    for (const char* popup : {"clock", "media", "volume", "battery", "tray"}) {
+        Film film{std::format("{} at {}", popup, scale), {}};
+        for (int frame = 1; frame <= 45; ++frame) {
+            BarOptions o;
+            o.popup = popup;
+            o.scale = scale;
+            o.settle = (static_cast<float>(frame) - 0.5f) / 60;
+            film.frames.push_back(bar(1264, 560, o));
+        }
+        films.push_back(std::move(film));
+    }
+    Film film{std::format("control centre at {}", scale), {}};
+    for (int frame = 1; frame <= 45; ++frame) {
+        HubState s = hub();
+        s.scale = scale;
+        s.slide = 1 - std::exp(-static_cast<float>(frame) / 8);
+        film.frames.push_back(layoutHub(hubSurfaceWidth, 1380, s, Interaction{}));
+    }
+    films.push_back(std::move(film));
+    return films;
 }

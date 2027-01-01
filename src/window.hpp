@@ -22,6 +22,7 @@ class Renderer;
 // A frame is: advance(), layout(), laidOut(), moving(), and then the scene is drawn.
 class Window : public PointerTarget {
 public:
+    float scale() const { return static_cast<float>(scale120_) / 120; }  // real pixels to a logical one
     ~Window() override;
     Window(const Window&) = delete;
     Window& operator=(const Window&) = delete;

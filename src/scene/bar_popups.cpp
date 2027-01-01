@@ -1,4 +1,4 @@
-// The popups of the bar's right side: batteries, tray menus, volume and devices.
+// The popups of the bar's right side: tray menus, batteries, volume and devices.
 #include "popups.hpp"
 
 using namespace drawing;
@@ -41,146 +41,94 @@ float rowsHeight(const std::vector<TrayEntry>& entries) {
 
 namespace drawing {
 
-// An app's menu: its name, or the submenu's with a way back, over the entries.
-void Builder::trayMenu(const Rect& shown, float open) {
-    const TrayMenu* menu = state.menu;
-    const std::vector<int>& path = ui.menuPath();
-    const float tall = trayMenuHeight(menu, path);
-    const float top = state.atBottom ? surfaceHeight - barHeight - 4 - tall : barHeight + 4;
-    const float widthShown = clamp01((open - 0.55f) / 0.35f);
-    // Rows appear once the panel has grown over them.
-    const auto visible = [&](const Rect& row) {
-        const float reach = state.atBottom ? surfaceHeight - row.y : row.y + row.height;
-        return widthShown * clamp01((shown.height - reach + 4) / 12);
-    };
-    if (widthShown > 0.5f) {
-        scene.hits.push_back({{shown.x, top, shown.width, tall}, {ControlKind::TrayList}});
-    }
+// How much of something in a popup shows: nothing until the panel has grown over it and is wide enough for it.
+float PopupCards::grown(const Rect& r) const {
+    const float reach = b.state.atBottom ? b.surfaceHeight - r.y : r.y + r.height;
+    return clamp01((open - 0.55f) / 0.35f) * clamp01((shown.height - reach + 4) / 12);
+}
 
-    // A submenu slides in from the right, the way back from the left.
-    const float slide = ui.menuSlide();
-    const float settled = 1 - clamp01(std::abs(slide));
-    const float offset = slide * 40;
-    const float x = shown.x + cardInset;
-    const float width = shown.width - 2 * cardInset;
+// ---- An app's menu ----
 
-    const auto [at, depth] = menu ? follow(*menu, path)
-                                  : std::pair<const TrayEntry*, std::size_t>{nullptr, 0};
-    const Rect header{x, top, width, menuHeader};
-    const float headerAlpha = visible(header);
+// Its name, or the submenu's with a way back, over the entries.
+Box PopupCards::menu() {
+    const TrayMenu* menu = b.state.menu;
+    const auto [at, depth] = menu ? follow(*menu, b.ui.menuPath()) : std::pair<const TrayEntry*, std::size_t>{nullptr, 0};
     std::string name;
     if (depth > 0) {
         name = at->label;
-        const Control back{ControlKind::TrayBack};
-        const Rect button{x, top + 2, item, item};
-        const Radii radius = pressedRadius(back, full, theme::shapeSm);
-        const theme::Color color = faded(theme::surfaceContainerHighest, headerAlpha);
-        if (headerAlpha > 0.5f) {
-            buttonOnScreen(back, button, radius, color, theme::onSurface);
-        } else {
-            shapeOnScreen(button, radius, color);
-        }
-        label(button, theme::glyphChevronLeft, icon(theme::onSurface), headerAlpha);
     } else {
-        for (const TrayView& view : ui.tray()) {
-            if (view.item.key == ui.menuItem()) name = view.item.title;
-        }
+        for (const TrayView& view : b.ui.tray())
+            if (view.item.key == b.ui.menuItem()) name = view.item.title;
     }
-    const float nameLeft = depth > 0 ? item + 8.0f : 12.0f;
-    label({x + nameLeft + offset, top + 2, width - nameLeft - 12, item}, name,
-          text(theme::weightBold, theme::secondary), headerAlpha * settled, true);
+    // A submenu slides in from the right, the way back from the left.
+    const float offset = b.ui.menuSlide() * 40, settled = 1 - clamp01(std::abs(b.ui.menuSlide()));
+    const auto sliding = [&](Box inside) { return column(std::move(inside)).padded(0, -offset, 0, offset); };
 
-    const float listTop = top + menuHeader;
+    Box title = sliding(words(name, text(theme::weightBold, theme::secondary), settled).tall(item)).grow();
+    Box header = row(when(depth > 0, [&] {
+                         return roundButton({ControlKind::TrayBack}, item, theme::glyphChevronLeft, theme::iconMd, theme::surfaceContainerHighest, theme::onSurface);
+                     }), std::move(title))
+                     .spaced(8).padded(2, 12, menuHeader - item - 2, depth > 0 ? 0 : 12).tall(menuHeader)
+                     .seen([this](const Rect& r) { return (alpha = grown(r)) > 0; });
+
+    const float tall = trayMenuHeight(menu, b.ui.menuPath());
+    std::optional<Box> list;
     if (!at || !menu->loaded || at->children.empty()) {
-        const Rect row{x, listTop, width, menuRow};
-        label({x + 12 + offset, listTop, width - 24, menuRow},
-              menu && !menu->loaded ? "Loading\u2026" : "No actions",
-              text(theme::weightText, theme::onSurfaceVariant), visible(row) * settled, true);
-        return;
+        list = sliding(words(menu && !menu->loaded ? "Loading\u2026" : "No actions", text(theme::weightText, theme::onSurfaceVariant), settled).tall(menuRow).wide(menuWidth - 2 * cardInset - 24))
+                   .seen([this](const Rect& r) { return (alpha = grown(r)) > 0; });
+    } else {
+        list = Box([this, at, offset, settled](const Rect& r) { entries(at->children, r, offset, settled); });
     }
-
-    const std::vector<TrayEntry>& entries = at->children;
-    const float total = rowsHeight(entries);
-    // The furthest it can be scrolled: until the last entry fits.
-    float rest = total;
-    std::size_t hidden = 0;
-    while (rest > menuListMax && hidden + 1 < entries.size()) rest -= rowHeight(entries[hidden++]);
-    scene.hiddenEntries = static_cast<int>(hidden);
-    const std::size_t first =
-        std::min(hidden, static_cast<std::size_t>(std::max(0, ui.menuScroll())));
-    const bool leading = std::ranges::any_of(entries, [](const TrayEntry& entry) {
-        return entry.mark != TrayEntry::Mark::None || entry.icon;
+    return column(std::move(header), std::move(*list).grow()).tall(tall).drawn([this](const Rect& r) {
+        // The wheel scrolls it from anywhere in the panel.
+        if (open > 0.725f) b.scene.hits.push_back({{r.x - cardInset, r.y, r.width + 2 * cardInset, r.height}, {ControlKind::TrayList}});
     });
-
-    // A long menu leaves room for the mark of where in it this is.
-    const float rowWidth = hidden > 0 ? width - 4 : width;
-    float y = listTop;
-    for (std::size_t i = first; i < entries.size(); ++i) {
-        const float height = rowHeight(entries[i]);
-        if (y + height > listTop + menuListMax + 0.5f) break;
-        const Rect row{x + offset, y, rowWidth, height};
-        const float alpha = visible(row) * settled;
-        if (alpha > 0) menuEntry(entries[i], row, leading, alpha);
-        y += height;
-    }
-    if (hidden > 0) {
-        const float thumb = std::max(24.0f, menuListMax * menuListMax / total);
-        const float along = (menuListMax - thumb) * first / hidden;
-        const Rect mark{x + width - 1, listTop + along, 3, thumb};
-        shapeOnScreen(mark, theme::shapeFull, faded(theme::outlineVariant, visible(mark)));
-    }
 }
 
-void Builder::menuEntry(const TrayEntry& entry, const Rect& row, bool leading, float alpha) {
-    if (entry.separator) {
-        shapeOnScreen({row.x + 8, row.y + 4, row.width - 16, 1}, 0,
-                      faded(theme::outlineVariant, alpha));
-        return;
-    }
-    const Control control{entry.submenu ? ControlKind::TraySubmenu : ControlKind::TrayEntry,
-                          std::to_string(entry.id)};
-    const bool live = entry.enabled && alpha > 0.5f;
-    if (live) {
-        buttonOnScreen(control, row, pressedRadius(control, theme::shapeMd, theme::shapeSm),
-                       faded(theme::surfaceContainer, alpha), theme::onSurface);
-    }
-    // Disabled entries are dimmed, as Material does.
-    const float ink = entry.enabled ? alpha : alpha * 0.38f;
-    const float textLeft = row.x + (leading ? 38 : 12);
-    const float textRight = row.x + row.width - (entry.submenu ? 32 : 10);
-    label({textLeft, row.y, textRight - textLeft, row.height}, entry.label,
-          text(theme::weightText, theme::onSurface), ink, true);
-    if (entry.submenu) {
-        label({row.x + row.width - 30, row.y + 2, 24, item}, theme::glyphChevronRight,
-              icon(theme::onSurfaceVariant), ink);
-    }
+void PopupCards::entries(const std::vector<TrayEntry>& all, const Rect& area, float offset, float settled) {
+    const float total = rowsHeight(all);
+    const bool scrolls = total > menuListMax;
+    const bool leading = std::ranges::any_of(all, [](const TrayEntry& one) { return one.mark != TrayEntry::Mark::None || one.icon; });
+    std::vector<Box> rows;
+    for (const TrayEntry& one : all)
+        rows.push_back(entry(one, leading).seen([this, settled](const Rect& r) { return (alpha = grown(r) * settled) > 0; }));
+    // A long menu leaves room for the mark of where in it this is.
+    const int hidden = b.scene.hiddenEntries = placeList(std::move(rows), {area.x + offset, area.y, area.width - (scrolls ? 4 : 0), menuListMax}, 0, b.ui.menuScroll());
+    if (hidden == 0) return;
+    const float thumb = std::max(24.0f, menuListMax * menuListMax / total);
+    const float along = (menuListMax - thumb) * static_cast<float>(std::clamp(b.ui.menuScroll(), 0, hidden)) / static_cast<float>(hidden);
+    const Rect mark{area.x + area.width - 1, area.y + along, 3, thumb};
+    shape(mark, theme::shapeFull, faded(theme::outlineVariant, grown(mark)));
+}
 
-    const Rect slot{row.x + 12, row.y + (row.height - 16) / 2, 16, 16};
-    if (entry.mark == TrayEntry::Mark::None) {
-        if (entry.icon) layer->pictures.push_back({slot, 0, entry.icon, ink});
-        return;
-    }
-    // A box for something on or off, a circle for one of several.
+Box PopupCards::entry(const TrayEntry& entry, bool leading) {
+    if (entry.separator) return column(filled(Box(), 0, theme::outlineVariant).tall(1)).padded(4, 8, 0, 8).tall(rowHeight(entry));
+    const Control control{entry.submenu ? ControlKind::TraySubmenu : ControlKind::TrayEntry, std::to_string(entry.id)};
+    // Disabled entries are dimmed, as Material does.
+    const float ink = entry.enabled ? 1 : 0.38f;
+    return row(when(leading, [&] { return mark(entry, control, ink).wide(16).tall(16); }),
+               row(words(entry.label, text(theme::weightText, theme::onSurface), ink).grow(),
+                   when(entry.submenu, [&] { return glyph(theme::glyphChevronRight, theme::iconMd, theme::onSurfaceVariant, ink).wide(24); }))
+                   .spaced(2).grow())
+        .spaced(10).padded(0, entry.submenu ? 6 : 10, 0, 12).tall(rowHeight(entry))
+        .drawn([this, control, enabled = entry.enabled](const Rect& r) {
+            if (enabled && alpha > 0.5f)
+                b.buttonOnScreen(control, r, b.pressedRadius(control, theme::shapeMd, theme::shapeSm), faded(theme::surfaceContainer, alpha), theme::onSurface);
+        });
+}
+
+// A box for something on or off, a circle for one of several, or the entry's own icon.
+Box PopupCards::mark(const TrayEntry& entry, const Control& control, float ink) {
+    if (entry.mark == TrayEntry::Mark::None) return entry.icon ? picture(entry.icon, 0) : Box();
     const bool radio = entry.mark == TrayEntry::Mark::Radio;
-    const auto inset = [&](float by) {
-        return Rect{slot.x + by, slot.y + by, slot.width - 2 * by, slot.height - 2 * by};
-    };
-    const float tint = live ? clamp01(theme::hoverLayer * ui.hoverAmount(control) +
-                                      theme::pressLayer * ui.pressAmount(control))
-                            : 0.0f;
+    // Its middle is as the row behind it, also under the pointer.
+    const float tint = entry.enabled ? clamp01(theme::hoverLayer * b.ui.hoverAmount(control) + theme::pressLayer * b.ui.pressAmount(control)) : 0.0f;
     const theme::Color behind = theme::mix(theme::surfaceContainer, theme::onSurface, tint);
-    shapeOnScreen(inset(1), radio ? theme::shapeFull : theme::shapeXs,
-                  faded(entry.checked ? theme::primary : theme::outline, ink));
-    if (radio) {
-        shapeOnScreen(inset(3), theme::shapeFull, faded(behind, alpha));
-        if (entry.checked) {
-            shapeOnScreen(inset(5), theme::shapeFull, faded(theme::primary, ink));
-        }
-    } else if (entry.checked) {
-        label(slot, theme::glyphCheck, icon(theme::onPrimary), ink);
-    } else {
-        shapeOnScreen(inset(3), 2, faded(behind, alpha));
-    }
+    Box inner;
+    if (radio) inner = filled(stack(when(entry.checked, [&] { return filled(Box(), theme::shapeFull, faded(theme::primary, ink)); })).padded(2), theme::shapeFull, behind);
+    else if (!entry.checked) inner = filled(Box(), 2, behind);
+    Box ring = filled(stack(std::move(inner)).padded(2), radio ? theme::shapeFull : theme::shapeXs, faded(entry.checked ? theme::primary : theme::outline, ink));
+    return stack(stack(std::move(ring)).padded(1), when(!radio && entry.checked, [&] { return glyph(theme::glyphCheck, theme::iconMd, theme::onPrimary, ink); }));
 }
 
 // ---- The cards of the battery and volume popups ----
@@ -192,10 +140,7 @@ Box PopupCards::card(Box inside, std::optional<Control> control) {
         shape(r, cardRadius, faded(theme::surfaceContainerHigh, alpha));
         if (control && alpha > 0.5f) b.scene.hits.push_back({r, *control});
     }).seen([this](const Rect& r) {
-        const float reach = b.state.atBottom ? b.surfaceHeight - r.y : r.y + r.height;
-        // Wider than the panel while it is still narrow, but unseen until it fits.
-        alpha = clamp01((open - 0.55f) / 0.35f) * clamp01((shown.height - reach + 4) / 12);
-        return alpha > 0;
+        return (alpha = grown(r)) > 0;  // wider than the panel while that is still narrow, but unseen until it fits
     });
 }
 

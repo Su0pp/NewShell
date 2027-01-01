@@ -128,6 +128,9 @@ struct Builder {
     std::vector<Wave>& waves() { return layer ? layer->waves : scene.waves; }
     std::vector<Label>& labels() { return layer ? layer->labels : scene.labels; }
 
+    // For what slides: see pixels::whole.
+    float whole(float at) const { return pixels::whole(at, state.scale); }
+
     Rect place(Rect rect) const {
         if (state.atBottom) rect.y = surfaceHeight - rect.y - rect.height;
         return rect;
@@ -189,16 +192,11 @@ struct Builder {
     void privacy(float fullWidth);
     float statusPillWidth() const;
     void trayIcons(float left);
-    void trayMenu(const Rect& shown, float open);
-    void menuEntry(const TrayEntry& entry, const Rect& row, bool leading, float alpha);
     void deviceList(const Rect& button, float opacity);
     void slider(const Rect& area, float level, bool muted, const Control& control,
                 theme::Color active, theme::Color rest, float thickness, float alpha,
                 bool enabled);
     void centre(float barWidth, float sideWidth);
-    void month(const Rect& shown, float left, float rowY, float opacity, float withPlayer);
-    void agenda(const Rect& shown, float left, float rowY, float opacity, float withPlayer);
-    void forecast(const Rect& shown, float left, float rowY, float opacity, float withPlayer);
     void player(const Rect& shown, float left, float transportX, float rowY, const Fades& fades,
                 float lyricsOpen);
     void lyricColumn(const Rect& shown, float left, float bottom, float opacity);

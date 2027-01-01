@@ -190,7 +190,7 @@ void HubBuilder::toastStack(const ToastState& toasts) {
         b.scene.pills.push_back({originX + hubMargin, originY + y, hubInner, card.height() * present});
         // A toast slides in from the edge and fades.
         alpha = present;
-        card.place(at(hubMargin, y, hubInner, card.height(), (1 - present) * 48));
+        card.place(at(hubMargin, b.whole(y), hubInner, card.height(), b.whole((1 - present) * 48)));
         y += (card.height() + hubGap) * present;
     }
 }
@@ -200,6 +200,7 @@ void HubBuilder::toastStack(const ToastState& toasts) {
 Scene layoutToasts(float width, float height, const ToastState& toasts, const Interaction& ui) {
     (void)width;
     HubState shell;
+    shell.scale = toasts.scale;
     shell.slide = 1;  // the card column sits where the panel's would
     HubBuilder builder{shell, ui, height};
     builder.toastStack(toasts);

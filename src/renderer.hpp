@@ -9,14 +9,11 @@
 #include <tuple>
 #include <vector>
 
+#include "pixels.hpp"
+#include "rect.hpp"
 #include "image.hpp"
 #include "text.hpp"
 #include "theme.hpp"
-
-// A rectangle in logical pixels, origin at the top left of the surface.
-struct Rect {
-    float x, y, width, height;
-};
 
 // One corner radius each, so connected shapes can have tighter inner corners.
 struct Radii {
@@ -81,8 +78,7 @@ private:
         bool dma = false;  // an imported GPU buffer: no mipmaps, no uploads
     };
 
-    // The rectangle in real pixels, edges snapped so straight sides stay sharp.
-    Rect snapped(const Rect& rect) const;
+    Rect snapped(const Rect& rect) const { return pixels::snapped(rect, scaleX_, scaleY_); }
     GLuint pictureTexture(const Image& image);
     GLuint importBuffer(const DmaBuffer& buffer);
     void forgetDeadBuffers();

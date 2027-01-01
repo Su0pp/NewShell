@@ -17,3 +17,10 @@ struct View {
 // Every surface in the states that look different, with made-up contents. Shared by the tests that draw them and by
 // `scene-tests --dump`.
 std::vector<View> allViews();
+
+// A popup on its way in, a picture of it for every frame.
+struct Film {
+    std::string name;
+    std::vector<Scene> frames;
+};
+std::vector<Film> allFilms(float scale);

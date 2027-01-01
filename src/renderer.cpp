@@ -257,13 +257,6 @@ void Renderer::begin(int logicalWidth, int logicalHeight, int bufferWidth, int b
                 static_cast<float>(bufferHeight));
 }
 
-Rect Renderer::snapped(const Rect& rect) const {
-    const float left = std::round(rect.x * scaleX_);
-    const float top = std::round(rect.y * scaleY_);
-    return {left, top, std::round((rect.x + rect.width) * scaleX_) - left,
-            std::round((rect.y + rect.height) * scaleY_) - top};
-}
-
 void Renderer::roundedRect(const Rect& rect, const Radii& radii, const theme::Color& color) {
     const auto [left, top, width, height] = snapped(rect);
     if (width <= 0.0f || height <= 0.0f || color.a <= 0.0f) return;
@@ -501,10 +494,10 @@ void Renderer::text(const Rect& box, const std::string& content, const TextStyle
     flush();
 
     // Whole real pixels, so the glyphs are not resampled and stay crisp.
-    const float x = std::round(alignLeft ? box.x * scaleX_ - cached.startX
-                                         : (box.x + box.width / 2) * scaleX_ - cached.anchorX);
-    const float y = style.top ? std::round(box.y * scaleY_)
-                              : std::round((box.y + box.height / 2) * scaleY_ - cached.anchorY);
+    const float x = alignLeft ? pixels::leading(box.x, scaleX_, cached.startX)
+                              : pixels::centred(box.x, box.width, scaleX_, cached.anchorX);
+    const float y = style.top ? pixels::nearest(box.y * scaleY_)
+                              : pixels::centred(box.y, box.height, scaleY_, cached.anchorY);
 
     glUseProgram(textProgram_);
     glBindTexture(GL_TEXTURE_2D, cached.texture);

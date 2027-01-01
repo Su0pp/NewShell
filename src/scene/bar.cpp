@@ -83,7 +83,7 @@ float Builder::workspaces() {
         const float present = clamp01(view.present.value());
         const float width = itemWidth(view);
         const float tall = dot * present;
-        const Rect rect{x, (barHeight - tall) / 2, width, tall};
+        const Rect rect{whole(x), (barHeight - tall) / 2, width, tall};
         const float slotStart = x - gap / 2;
         x += width + gap * std::max(0.0f, view.present.value());
 
@@ -123,7 +123,7 @@ void Builder::window(float barWidth) {
     const float present = clamp01(ui.windowPresent());
     if (!view || present <= 0.01f) return;
 
-    const float x = workspaceEdge > 0 ? workspaceEdge + theme::pillGap : 0;
+    const float x = workspaceEdge > 0 ? whole(workspaceEdge + theme::pillGap) : 0;
     const float room = std::min(
         windowMax, (barWidth - centreWidest - (state.lyricsRoom ? pillLyricGrow : 0.0f)) / 2 - theme::pillGap - x);
     if (room < windowLeast) return;
@@ -179,7 +179,7 @@ void Builder::recording(float fullWidth) {
     layer = &scene.status;
     // Left of the tray pill, and out of the way of a popup growing from it.
     const float right = fullWidth - hubPill - pillGap - statusPillWidth() - pillGap;
-    const Rect panel{right - recordingPill, 0, recordingPill, barHeight};
+    const Rect panel{whole(right - recordingPill), 0, recordingPill, barHeight};
     pill(panel, barHeight / 2, {ControlKind::Panel});
     const Control control{ControlKind::Recording};
     const Rect chip = button(control, {panel.x + 4, itemTop, panel.width - 8, item}, pressedRadius(control, full, theme::shapeXs),
@@ -221,7 +221,7 @@ void Builder::privacy(float fullWidth) {
     for (const BarState::InUse* use : {&state.microphone, &state.camera})
         if (use->shown) width += open * (use->width + 8);
     const float right = fullWidth - hubPill - pillGap - statusPillWidth() - pillGap - (state.recording ? recordingPill + pillGap : 0.0f);
-    const Rect panel{right - width, 0, width, barHeight};
+    const Rect panel{whole(right - width), 0, width, barHeight};
     pill(panel, barHeight / 2, {ControlKind::Panel});
     // It does nothing when clicked; it only has to know that the pointer is there.
     const Rect chip = button(control, {panel.x + 4, itemTop, panel.width - 8, item}, theme::shapeFull, theme::tertiaryContainer, theme::onTertiaryContainer);
@@ -268,7 +268,8 @@ void Builder::status(float fullWidth) {
     const float width = closed + audioSpring * audioRoom + traySpring * menuRoom + powerSpring * powerRoom;
     const float height = barHeight + audioSpring * (audioFull - barHeight) +
                          traySpring * (menuFull - barHeight) + powerSpring * (powerFull - barHeight);
-    const Rect panel{barWidth - width, 0, width, height};
+    const float panelX = whole(barWidth - width);
+    const Rect panel{panelX, 0, barWidth - panelX, height};
     pill(panel, lerp(barHeight / 2, theme::shapeXl, clamp01(open + menuOpen + powerOpen)),
          {ControlKind::Panel});
 
@@ -361,7 +362,11 @@ void Builder::status(float fullWidth) {
         const float list = clamp01(ui.deviceList()) * clamp01((open - 0.55f) / 0.35f);
         if (list > 0 && ui.devices() != Interaction::Devices::None && menu.width > 0) deviceList(menu, list);
     }
-    if (menuOpen > 0) trayMenu(shown, menuOpen);
+    if (menuOpen > 0) {
+        Box menu = cards.menu();
+        menu.fit(surfaceHeight);
+        cards.place(menu, shown, menuOpen);
+    }
     if (powerOpen > 0 && power) {
         if (powerRoom >= 70) {
             const float heading = clamp01((powerOpen - 0.6f) / 0.4f);
@@ -466,7 +471,7 @@ void Builder::centre(float barWidth, float sideWidth) {
                         media * (mediaWidth - closedWidth);
     const float height = barHeight + clock * (clockHeight - barHeight) +
                          media * (mediaHeight - barHeight);
-    const Rect panel{(barWidth - width) / 2, 0, width, height};
+    const Rect panel{whole((barWidth - width) / 2), 0, width, height};
     pill(panel, lerp(barHeight / 2, theme::shapeXl, open), {ControlKind::Panel});
     // The panel as it appears on screen.
     const Rect shown = place(panel);
@@ -560,7 +565,7 @@ void Builder::centre(float barWidth, float sideWidth) {
     // The player. Horizontal positions are relative to the panel: closed, in
     // the calendar popup and in the player popup.
     const auto across = [&](float closed, float inClock, float inMedia) {
-        return panel.x + closed + spread * (inClock - closed) + toMedia * (inMedia - closed);
+        return whole(panel.x + closed + spread * (inClock - closed) + toMedia * (inMedia - closed));
     };
     // Vertical positions are worked out on screen. The calendar popup is
     // mirrored on a bottom bar, like the pill. The player popup is not: its
@@ -569,7 +574,7 @@ void Builder::centre(float barWidth, float sideWidth) {
     const float clockY = place({0, clockRow, 0, item}).y;
     const float mediaTop = state.atBottom ? surfaceHeight - mediaHeight : 0.0f;
     const auto down = [&](float inMedia) {
-        return closedY + clock * (clockY - closedY) + media * (inMedia - closedY);
+        return whole(closedY + clock * (clockY - closedY) + media * (inMedia - closedY));
     };
     const float rowY = down(mediaTop + mediaRow);
 
@@ -580,12 +585,13 @@ void Builder::centre(float barWidth, float sideWidth) {
     if (calendarShown > 0) {
         // The forecast takes the month's place while it is open.
         const float turned = state.weather.shown ? clamp01(ui.forecast()) : 0.0f;
-        const float left = panel.x + panel.width - inset - calendarWidth;
+        const float left = whole(panel.x + panel.width - inset - calendarWidth);
         // So does a day with its events.
         const float day = clamp01(ui.agenda());
-        if (std::max(turned, day) < 0.99f) month(shown, left, rowY, calendarShown * clamp01(1 - std::max(turned, day) * 1.6f), withPlayer);
-        if (day > 0.01f) agenda(shown, left, rowY, calendarShown * clamp01(day * 1.6f - 0.6f), withPlayer);
-        if (turned > 0.01f) forecast(shown, left, rowY, calendarShown * clamp01(turned * 1.6f - 0.6f), withPlayer);
+        CalendarPages pages(*this, {shown, left, rowY, withPlayer});
+        if (std::max(turned, day) < 0.99f) pages.month(calendarShown * clamp01(1 - std::max(turned, day) * 1.6f));
+        if (day > 0.01f) pages.agenda(calendarShown * clamp01(day * 1.6f - 0.6f));
+        if (turned > 0.01f) pages.forecast(calendarShown * clamp01(turned * 1.6f - 0.6f));
     }
 
     constexpr float coverClosed = padding + centreDate + chipWidth + 10;
@@ -634,7 +640,7 @@ void Builder::centre(float barWidth, float sideWidth) {
     // the calendar it has to be gone before it would cross the month.
     const float small = clamp01(1 - media * (3 + 6 * clamp01(clock)));
     if (small > 0) {
-        const float rowTop = closedY + clock * (clockY - closedY);
+        const float rowTop = whole(closedY + clock * (clockY - closedY));
         const Rect box{across(titleClosed, titleClock, titleClosed), rowTop,
                        lerp(titleWidth, titleRoomClock, spread), item};
         // The text itself: centred in the pill, at the left in the calendar popup.

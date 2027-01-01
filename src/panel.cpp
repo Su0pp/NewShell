@@ -355,6 +355,7 @@ HubState Panel::gather() {
     }
 
     HubState state;
+    state.scale = scale();
     state.atBottom = app_.atBottom();
     state.user = user_;
     state.uptime = uptime_;

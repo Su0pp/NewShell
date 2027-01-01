@@ -38,7 +38,7 @@ struct HubBuilder : Widgets {
           hub(state),
           dummy(makeDummy(state)),
           own{dummy, ui, surfaceHeight, {}},
-          originX(lerp(hubSurfaceWidth, 12, state.slide)),
+          originX(own.whole(lerp(hubSurfaceWidth, 12, state.slide))),
           height(surfaceHeight - 16) {}
 
     static BarState makeDummy(const HubState& state) {
@@ -46,6 +46,7 @@ struct HubBuilder : Widgets {
         // The panel runs the height of the screen, so it is never mirrored; only
         // the surface's margins follow the bar's edge.
         bar.atBottom = false;
+        bar.scale = state.scale;
         bar.audio = state.audio;
         return bar;
     }

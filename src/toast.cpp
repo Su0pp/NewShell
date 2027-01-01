@@ -112,6 +112,7 @@ Scene Toasts::layout(Renderer&) {
     });
 
     ToastState state;
+    state.scale = scale();
     state.atBottom = app_.atBottom();
     for (const Card& card : cards_) state.cards.push_back({card.note, card.present.value()});
     return layoutToasts(static_cast<float>(width_), static_cast<float>(height_), state, ui_);
