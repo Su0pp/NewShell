@@ -1,15 +1,11 @@
 #include "overview.hpp"
 
-#include <wayland-egl.h>
-
 #include <algorithm>
 #include <chrono>
 #include <cmath>
-#include <cstdio>
 #include <cstdlib>
 #include <set>
 #include <sstream>
-#include <stdexcept>
 
 #include "app.hpp"
 #include "settings.hpp"
@@ -29,21 +25,8 @@ constexpr float dragDistance = 12;
 }  // namespace
 
 Overview::Overview(App& app, wl_output* output, std::string outputName, std::shared_ptr<const Image> backdrop)
-    : app_(app), outputName_(std::move(outputName)), backdrop_(std::move(backdrop)) {
-    static const wl_surface_listener surfaceListener = {
-        .enter = [](void*, wl_surface*, wl_output*) {},
-        .leave = [](void*, wl_surface*, wl_output*) {},
-        .preferred_buffer_scale = onPreferredBufferScale,
-        .preferred_buffer_transform = [](void*, wl_surface*, std::uint32_t) {},
-    };
-    static const zwlr_layer_surface_v1_listener layerListener = {
-        .configure = onConfigure,
-        .closed = onClosed,
-    };
-    static const wp_fractional_scale_v1_listener fractionalListener = {
-        .preferred_scale = onFractionalScale,
-    };
-
+    : LayerWindow(app, output, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "newshell-overview"), outputName_(std::move(outputName)),
+      backdrop_(std::move(backdrop)) {
     const Settings& settings = Settings::get();
     monitorOnly_ = settings.overviewMonitorOnly();
     live_ = settings.overviewLive();
@@ -52,60 +35,22 @@ Overview::Overview(App& app, wl_output* output, std::string outputName, std::sha
     nextRefresh_ = Clock::now() + 750ms;
     present_.setTarget(1.0f);
 
-    surface_ = wl_compositor_create_surface(app_.compositor());
-    wl_surface_add_listener(surface_, &surfaceListener, this);
-    if (app_.viewporter()) {
-        viewport_ = wp_viewporter_get_viewport(app_.viewporter(), surface_);
-        if (app_.fractionalScaleManager()) {
-            fractionalScale_ = wp_fractional_scale_manager_v1_get_fractional_scale(app_.fractionalScaleManager(), surface_);
-            wp_fractional_scale_v1_add_listener(fractionalScale_, &fractionalListener, this);
-        }
-    }
-
-    layerSurface_ = zwlr_layer_shell_v1_get_layer_surface(app_.layerShell(), surface_, output,
-                                                          ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "newshell-overview");
-    zwlr_layer_surface_v1_add_listener(layerSurface_, &layerListener, this);
-    zwlr_layer_surface_v1_set_anchor(layerSurface_,
-                                     ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM |
-                                         ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT | ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT);
-    zwlr_layer_surface_v1_set_size(layerSurface_, 0, 0);
-    zwlr_layer_surface_v1_set_exclusive_zone(layerSurface_, -1);
-    zwlr_layer_surface_v1_set_keyboard_interactivity(layerSurface_,
-                                                     ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE);
-    wl_surface_commit(surface_);
+    place(everyEdge);
+    takeKeyboard(true);
+    map();
 }
 
 Overview::~Overview() {
     if (WindowCapture* captures = app_.windowCapture()) captures->cancel();
-    if (grab_) hyprland_focus_grab_v1_destroy(grab_);
-    if (frame_) wl_callback_destroy(frame_);
-    if (eglSurface_ != EGL_NO_SURFACE) app_.egl().destroySurface(eglSurface_);
-    if (window_) wl_egl_window_destroy(window_);
-    if (fractionalScale_) wp_fractional_scale_v1_destroy(fractionalScale_);
-    if (viewport_) wp_viewport_destroy(viewport_);
-    if (layerSurface_) zwlr_layer_surface_v1_destroy(layerSurface_);
-    if (surface_) wl_surface_destroy(surface_);
-}
-
-void Overview::requestRedraw() {
-    if (frame_) {
-        dirty_ = true;
-    } else {
-        draw();
-    }
 }
 
 void Overview::close() {
     if (!open_) return;
     open_ = false;
     present_.setTarget(0.0f);
-    if (grab_) {
-        hyprland_focus_grab_v1_destroy(grab_);
-        grab_ = nullptr;
-    }
+    endGrab();
     // Gives the keyboard back at once, so a window can take the focus while this fades.
-    zwlr_layer_surface_v1_set_keyboard_interactivity(layerSurface_,
-                                                     ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE);
+    takeKeyboard(false);
     if (WindowCapture* captures = app_.windowCapture()) captures->cancel();
     dragging_ = false;
     requestRedraw();
@@ -743,23 +688,24 @@ void Overview::pointerScrolled(int steps) {
 
 // ---- Drawing ------------------------------------------------------------------------
 
-void Overview::advanceAnimations() {
-    const auto now = Clock::now();
-    if (animating_) {
-        const float elapsed = std::chrono::duration<float>(now - lastFrame_).count();
-        const float seconds = std::min(elapsed, 0.05f) * theme::motionSpeed;
-        ui_.advance(seconds);
-        present_.step(seconds);
-        scroll_.step(seconds);
-        drop_.step(seconds);
-        for (auto& [address, win] : wins_) {
-            win.present.step(seconds);
-            win.selected.step(seconds);
-            win.x.step(seconds);
-            win.y.step(seconds);
-        }
+void Overview::advance(float seconds) {
+    present_.step(seconds);
+    scroll_.step(seconds);
+    drop_.step(seconds);
+    for (auto& [address, win] : wins_) {
+        win.present.step(seconds);
+        win.selected.step(seconds);
+        win.x.step(seconds);
+        win.y.step(seconds);
     }
-    lastFrame_ = now;
+}
+
+bool Overview::moving() const {
+    if (dragging_ || !present_.resting() || !scroll_.resting() || !drop_.resting()) return true;
+    return std::ranges::any_of(wins_, [](const auto& entry) {
+        const Win& win = entry.second;
+        return !win.present.resting() || !win.selected.resting() || !win.x.resting() || !win.y.resting();
+    });
 }
 
 OverviewState Overview::gather() {
@@ -916,147 +862,39 @@ OverviewState Overview::gather() {
     return state;
 }
 
-void Overview::draw() {
-    if (width_ <= 0 || height_ <= 0) return;
+Scene Overview::layout(Renderer&) {
+    return layoutOverview(static_cast<float>(width_), static_cast<float>(height_), gather(), ui_, app_.atBottom());
+}
 
-    const int bufferWidth = static_cast<int>((std::int64_t{width_} * scale120_ + 60) / 120);
-    const int bufferHeight = static_cast<int>((std::int64_t{height_} * scale120_ + 60) / 120);
-    if (viewport_) {
-        wp_viewport_set_destination(viewport_, width_, height_);
-    } else {
-        wl_surface_set_buffer_scale(surface_, static_cast<int>(scale120_ / 120));
+void Overview::laidOut() {
+    if (open_ && !grabTried_) {
+        grabTried_ = true;
+        grabFocus();
     }
-    if (!window_) {
-        window_ = wl_egl_window_create(surface_, bufferWidth, bufferHeight);
-        if (!window_) throw std::runtime_error("wl_egl_window_create failed");
-        eglSurface_ = app_.egl().createSurface(window_);
-    } else {
-        wl_egl_window_resize(window_, bufferWidth, bufferHeight, 0, 0);
-    }
-    app_.egl().makeCurrent(eglSurface_);
+}
 
-    static const wl_callback_listener frameListener = {.done = onFrame};
-    if (frame_) wl_callback_destroy(frame_);
-    frame_ = wl_surface_frame(surface_);
-    wl_callback_add_listener(frame_, &frameListener, this);
-    dirty_ = false;
+// While a window is dragged, what lies under it stays as it is.
+std::optional<Control> Overview::under() const { return dragging_ ? std::nullopt : LayerWindow::under(); }
 
-    advanceAnimations();
-    const OverviewState state = gather();
-    scene_ = layoutOverview(static_cast<float>(width_), static_cast<float>(height_), state, ui_, app_.atBottom());
-    syncGrab();
-    if (pointer_ && !dragging_) {
-        const Control under = scene_.controlAt(pointer_->x, pointer_->y);
-        if (under != ui_.hovered()) {
-            ui_.hover(under);
-            if (app_.input()) app_.input()->updateCursor();
-        }
-    }
-    bool moving = ui_.moving() || !present_.resting() || !scroll_.resting() || !drop_.resting();
-    for (const auto& [address, win] : wins_) {
-        moving |= !win.present.resting() || !win.selected.resting() || !win.x.resting() || !win.y.resting();
-    }
-    animating_ = moving || dragging_;
+// The screen behind it, blurred and darkened.
+void Overview::underlay(Renderer& renderer) {
+    const float present = std::clamp(present_.value(), 0.0f, 1.0f);
+    if (backdrop_) renderer.picture(whole(), 0.0f, *backdrop_, present, true);
+    theme::Color shade = theme::surface;
+    shade.a = (backdrop_ ? 0.72f : 0.9f) * present;
+    renderer.roundedRect(whole(), 0.0f, shade);
+}
 
-    Renderer& renderer = app_.renderer();
-    renderer.begin(width_, height_, bufferWidth, bufferHeight);
-    const Rect whole{0, 0, static_cast<float>(width_), static_cast<float>(height_)};
-    const float present = std::clamp(state.present, 0.0f, 1.0f);
-    if (backdrop_) {
-        renderer.picture(whole, 0.0f, *backdrop_, present, true);
-        theme::Color shade = theme::surface;
-        shade.a = 0.72f * present;
-        renderer.roundedRect(whole, 0.0f, shade);
-    } else {
-        theme::Color shade = theme::surface;
-        shade.a = 0.9f * present;
-        renderer.roundedRect(whole, 0.0f, shade);
-    }
-    for (const Shape& shape : scene_.shapes) renderer.roundedRect(shape.rect, shape.radii, shape.color);
-    for (const Picture& picture : scene_.pictures)
-        renderer.picture(picture.rect, picture.radius, *picture.image, picture.opacity, picture.fill);
-    for (const Label& label : scene_.labels)
-        renderer.text(label.box, label.text, label.style, label.opacity, label.alignLeft);
-    // The windows, cut off at the edges of their room.
-    renderer.clip(scene_.listClip);
-    for (const Shape& shape : scene_.list.shapes) renderer.roundedRect(shape.rect, shape.radii, shape.color);
-    for (const Picture& picture : scene_.list.pictures)
-        renderer.picture(picture.rect, picture.radius, *picture.image, picture.opacity, picture.fill);
-    for (const Label& label : scene_.list.labels)
-        renderer.text(label.box, label.text, label.style, label.opacity, label.alignLeft);
-    renderer.unclip();
-    for (const Shape& shape : scene_.top.shapes) renderer.roundedRect(shape.rect, shape.radii, shape.color);
-    for (const Label& label : scene_.top.labels)
-        renderer.text(label.box, label.text, label.style, label.opacity, label.alignLeft);
-    for (const Shape& shape : scene_.status.shapes) renderer.roundedRect(shape.rect, shape.radii, shape.color);
-    for (const Picture& picture : scene_.status.pictures)
-        renderer.picture(picture.rect, picture.radius, *picture.image, picture.opacity, picture.fill);
-    for (const Label& label : scene_.status.labels)
-        renderer.text(label.box, label.text, label.style, label.opacity, label.alignLeft);
-    app_.egl().swap(eglSurface_, {});
+// A click on another monitor.
+void Overview::clickedElsewhere() {
+    if (open_) close();
+}
+
+void Overview::closed() {
+    // The compositor took the surface away: there is nothing left to take leave with.
+    open_ = false;
+    present_.jump(0.0f);
+    present_.setTarget(0.0f);
     drawn_ = true;
-    dirty_ = animating_;
 }
 
-void Overview::onGrabCleared(void* data, hyprland_focus_grab_v1* grab) {
-    auto& overview = *static_cast<Overview*>(data);
-    hyprland_focus_grab_v1_destroy(grab);
-    overview.grab_ = nullptr;
-    const bool onSurface = overview.pointer_.has_value();
-    const bool fresh = Clock::now() - overview.grabStart_ < 400ms;
-    if (onSurface || fresh || !overview.open_) return;
-    overview.close();  // a click on another monitor
-}
-
-void Overview::syncGrab() {
-    static const bool noGrab = std::getenv("NEWSHELL_NO_FOCUS_GRAB") != nullptr;
-    if (!open_ || grab_ || grabTried_ || noGrab || !app_.focusGrabManager()) return;
-    grabTried_ = true;
-    grabStart_ = Clock::now();
-    static const hyprland_focus_grab_v1_listener grabListener = {.cleared = onGrabCleared};
-    grab_ = hyprland_focus_grab_manager_v1_create_grab(app_.focusGrabManager());
-    hyprland_focus_grab_v1_add_listener(grab_, &grabListener, this);
-    hyprland_focus_grab_v1_add_surface(grab_, surface_);
-    hyprland_focus_grab_v1_commit(grab_);
-}
-
-void Overview::setScale(std::uint32_t scale120) {
-    if (scale120 == 0 || scale120 == scale120_) return;
-    scale120_ = scale120;
-    requestRedraw();
-}
-
-void Overview::onConfigure(void* data, zwlr_layer_surface_v1* layerSurface, std::uint32_t serial,
-                           std::uint32_t width, std::uint32_t height) {
-    auto& overview = *static_cast<Overview*>(data);
-    zwlr_layer_surface_v1_ack_configure(layerSurface, serial);
-    overview.width_ = width ? static_cast<int>(width) : 1920;
-    overview.height_ = height ? static_cast<int>(height) : 1080;
-    overview.animating_ = true;
-    overview.lastFrame_ = Clock::now();
-    overview.draw();
-}
-
-void Overview::onClosed(void* data, zwlr_layer_surface_v1*) {
-    auto& overview = *static_cast<Overview*>(data);
-    overview.open_ = false;
-    overview.present_.jump(0.0f);
-    overview.present_.setTarget(0.0f);
-    overview.drawn_ = true;
-}
-
-void Overview::onPreferredBufferScale(void* data, wl_surface*, std::int32_t factor) {
-    auto& overview = *static_cast<Overview*>(data);
-    if (!overview.fractionalScale_) overview.setScale(static_cast<std::uint32_t>(std::max(factor, 1)) * 120);
-}
-
-void Overview::onFractionalScale(void* data, wp_fractional_scale_v1*, std::uint32_t scale120) {
-    static_cast<Overview*>(data)->setScale(scale120);
-}
-
-void Overview::onFrame(void* data, wl_callback* callback, std::uint32_t) {
-    auto& overview = *static_cast<Overview*>(data);
-    wl_callback_destroy(callback);
-    overview.frame_ = nullptr;
-    if (overview.dirty_) overview.draw();
-}

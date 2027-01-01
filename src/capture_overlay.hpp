@@ -1,7 +1,5 @@
 #pragma once
 
-#include <EGL/egl.h>
-
 #include <chrono>
 #include <cstdint>
 #include <memory>
@@ -11,11 +9,9 @@
 #include <vector>
 
 #include "keys.hpp"
-#include "protocols.hpp"
+#include "layer.hpp"
 #include "scene.hpp"
 #include "spring.hpp"
-#include "target.hpp"
-#include "ui.hpp"
 
 class App;
 
@@ -94,7 +90,7 @@ struct CaptureWindow {
 // The capture overlay: the frozen screen, dimmed, where you pick what to capture (an area, a
 // window or the whole screen) and what happens to it. A screenshot is cut from the frozen picture,
 // so it is what was on screen when the overlay was asked for.
-class CaptureOverlay : public PointerTarget {
+class CaptureOverlay : public LayerWindow {
 public:
     // What was chosen, for the app to carry out once the overlay is gone.
     struct Request {
@@ -111,15 +107,10 @@ public:
 
     CaptureOverlay(App& app, wl_output* output, std::string outputName, std::shared_ptr<const Image> frozen,
                    std::vector<CaptureWindow> windows, bool record = false);
-    ~CaptureOverlay() override;
-    CaptureOverlay(const CaptureOverlay&) = delete;
-    CaptureOverlay& operator=(const CaptureOverlay&) = delete;
 
-    wl_surface* surface() const { return surface_; }
     const std::string& outputName() const { return outputName_; }
     const std::shared_ptr<const Image>& frozen() const { return frozen_; }
 
-    void requestRedraw();
     // Fades away. Whoever owns the overlay deletes it once finished() is true.
     void close();
     // Escape: the list of recent captures first, then the overlay.
@@ -138,19 +129,12 @@ public:
 
     bool pointerMoved(float x, float y) override;
     void pointerButton(bool pressed) override;
-    void pointerSecondary() override {}
-    void pointerMiddle() override {}
-    void pointerScrolled(int) override {}
     void pointerLeft() override;
-    bool overClickable() const override { return isClickable(ui_.hovered()); }
 
 private:
     using Clock = std::chrono::steady_clock;
     enum class Mode { Region, Window, Screen };
     enum class Drag { None, Create, Move, Resize };
-    struct Point {
-        float x, y;
-    };
     static constexpr int edgeLeft = 1, edgeRight = 2, edgeTop = 4, edgeBottom = 8;
 
     void setMode(Mode mode);
@@ -181,43 +165,20 @@ private:
     bool stops() const;  // the button ends the recording that is running
     Rect clamped(Rect rect) const;
 
-    void draw();
-    void advanceAnimations();
+    void advance(float seconds) override { present_.step(seconds); }
+    bool moving() const override { return !present_.resting(); }
+    Scene layout(Renderer& renderer) override;
+    void closed() override;
+    std::optional<Control> under() const override;
+    void underlay(Renderer& renderer) override;
     CaptureState gather();
-    void setScale(std::uint32_t scale120);
 
-    static void onConfigure(void* data, zwlr_layer_surface_v1* layerSurface, std::uint32_t serial,
-                            std::uint32_t width, std::uint32_t height);
-    static void onClosed(void* data, zwlr_layer_surface_v1* layerSurface);
-    static void onPreferredBufferScale(void* data, wl_surface* surface, std::int32_t factor);
-    static void onFractionalScale(void* data, wp_fractional_scale_v1* object, std::uint32_t scale120);
-    static void onFrame(void* data, wl_callback* callback, std::uint32_t time);
-
-    App& app_;
     std::string outputName_;
     std::shared_ptr<const Image> frozen_;
     std::vector<CaptureWindow> windows_;
 
-    wl_surface* surface_ = nullptr;
-    zwlr_layer_surface_v1* layerSurface_ = nullptr;
-    wp_viewport* viewport_ = nullptr;
-    wp_fractional_scale_v1* fractionalScale_ = nullptr;
-    wl_callback* frame_ = nullptr;
-    wl_egl_window* window_ = nullptr;
-    EGLSurface eglSurface_ = EGL_NO_SURFACE;
-
-    int width_ = 0;
-    int height_ = 0;
-    std::uint32_t scale120_ = 120;
-    bool dirty_ = false;
-    bool animating_ = false;
-    bool drawn_ = false;
     bool open_ = true;
-    Clock::time_point lastFrame_;
 
-    Interaction ui_;
-    Scene scene_;
-    std::optional<Point> pointer_;
     Spring present_{theme::springEffects};
 
     Mode mode_ = Mode::Region;

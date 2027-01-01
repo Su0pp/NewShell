@@ -328,10 +328,8 @@ SharePicker::SharePicker(App& app, wl_output* output, std::string outputName, sh
     tab_ = request_.windows.empty() ? Tab::Screens : tabs_.front();
     selected_ = tab_ == Tab::Screens && request_.screens.size() == 1 ? 0 : -1;
 
-    zwlr_layer_surface_v1_set_anchor(layer_, ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM |
-                                                 ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT | ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT);
-    zwlr_layer_surface_v1_set_exclusive_zone(layer_, -1);
-    zwlr_layer_surface_v1_set_keyboard_interactivity(layer_, ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE);
+    place(everyEdge);
+    takeKeyboard(true);
     present_.setTarget(1.0f);
     map();
     askForPictures();
@@ -341,7 +339,7 @@ void SharePicker::close() {
     if (!open_) return;
     open_ = false;
     present_.setTarget(0.0f);
-    zwlr_layer_surface_v1_set_keyboard_interactivity(layer_, ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE);
+    takeKeyboard(false);
     setInput({});
     requestRedraw();
 }
@@ -556,12 +554,6 @@ void SharePicker::pointerScrolled(int steps) {
     requestRedraw();
 }
 
-bool SharePicker::advance(float seconds) {
-    present_.step(seconds);
-    scroll_.step(seconds);
-    return !present_.resting() || !scroll_.resting();
-}
-
 // ---- Drawing ----------------------------------------------------------------------------------------------
 
 Scene SharePicker::layout(Renderer& renderer) {
@@ -762,10 +754,8 @@ Scene SharePicker::layout(Renderer& renderer) {
 
 ShareArea::ShareArea(App& app, wl_output* output, std::string outputName)
     : LayerWindow(app, output, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "newshell-share-area"), outputName_(std::move(outputName)) {
-    zwlr_layer_surface_v1_set_anchor(layer_, ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM |
-                                                 ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT | ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT);
-    zwlr_layer_surface_v1_set_exclusive_zone(layer_, -1);
-    zwlr_layer_surface_v1_set_keyboard_interactivity(layer_, ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE);
+    place(everyEdge);
+    takeKeyboard(true);
     map();
 }
 
@@ -784,7 +774,7 @@ bool ShareArea::pointerMoved(float x, float y) {
     y = std::clamp(y, 0.0f, static_cast<float>(height_));
     if (!drawing_) return LayerWindow::pointerMoved(x, y);
     pointer_ = {x, y};
-    area_ = {std::min(x, from_.first), std::min(y, from_.second), std::abs(x - from_.first), std::abs(y - from_.second)};
+    area_ = {std::min(x, from_.x), std::min(y, from_.y), std::abs(x - from_.x), std::abs(y - from_.y)};
     requestRedraw();
     return false;
 }

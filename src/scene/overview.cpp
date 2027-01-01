@@ -276,7 +276,7 @@ Scene layoutOverview(float width, float height, const OverviewState& state, cons
 
     // ---- The window being dragged to a workspace ----
     if (state.dragging) {
-        b.layer = &b.scene.status;
+        b.layer = &b.scene.over;
         const float w = 220, h = std::clamp(w / state.dragAspect, 90.0f, 180.0f);
         const Rect ghost{state.dragX - w / 2, state.dragY - h / 2, w, h};
         b.shapeOnScreen({ghost.x - 2, ghost.y - 2, ghost.width + 4, ghost.height + 4}, theme::shapeLg + 2, faded(theme::primary, 0.95f));
@@ -285,7 +285,7 @@ Scene layoutOverview(float width, float height, const OverviewState& state, cons
             const float room = w - 8, roomHeight = h - 8;
             const float pw = state.dragAspect > room / roomHeight ? room : roomHeight * state.dragAspect;
             const float ph = state.dragAspect > room / roomHeight ? room / state.dragAspect : roomHeight;
-            b.scene.status.pictures.push_back({{ghost.x + (w - pw) / 2, ghost.y + (h - ph) / 2, pw, ph}, 10, state.dragShot, 0.92f, true});
+            b.scene.over.pictures.push_back({{ghost.x + (w - pw) / 2, ghost.y + (h - ph) / 2, pw, ph}, 10, state.dragShot, 0.92f, true});
         }
         const float pillWidth = std::min(w + 40, titleWidthGuess(state.dragTitle, 7.8f) + 28);
         const Rect pill{ghost.x + (w - pillWidth) / 2, ghost.y + h + 8, pillWidth, 28};

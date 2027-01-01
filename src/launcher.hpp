@@ -1,7 +1,5 @@
 #pragma once
 
-#include <EGL/egl.h>
-
 #include <chrono>
 #include <cstdint>
 #include <functional>
@@ -16,11 +14,9 @@
 #include "hyprland.hpp"
 #include "keys.hpp"
 #include "resting.hpp"
-#include "protocols.hpp"
+#include "layer.hpp"
 #include "scene.hpp"
 #include "spring.hpp"
-#include "target.hpp"
-#include "ui.hpp"
 
 class App;
 
@@ -75,17 +71,12 @@ private:
 // The application launcher: a layer-shell surface in the middle of a monitor with a search bar
 // over the installed apps. Type to filter, Up/Down/Tab to move, Enter to start, Escape to leave,
 // right-click (or the menu key) for the app menu.
-class Launcher : public PointerTarget {
+class Launcher : public LayerWindow {
 public:
     Launcher(App& app, wl_output* output, std::string outputName, std::string startQuery = "");
-    ~Launcher() override;
-    Launcher(const Launcher&) = delete;
-    Launcher& operator=(const Launcher&) = delete;
 
-    wl_surface* surface() const { return surface_; }
     const std::string& outputName() const { return outputName_; }
 
-    void requestRedraw();
     const std::string& query() const { return query_; }
     // Shows another search (":clip" and the like), typed as if by hand.
     void show(const std::string& query) { setQuery(query + " "); requestRedraw(); }
@@ -114,15 +105,10 @@ public:
     bool pointerMoved(float x, float y) override;
     void pointerButton(bool pressed) override;
     void pointerSecondary() override;
-    void pointerMiddle() override {}
     void pointerScrolled(int steps) override;
     void pointerLeft() override;
-    bool overClickable() const override { return isClickable(ui_.hovered()); }
 
 private:
-    struct Point {
-        float x, y;
-    };
     // One row as the launcher knows it: what it looks like and what Enter does.
     struct Row {
         LauncherRow view;
@@ -138,8 +124,14 @@ private:
         bool asks = false;
     };
 
-    void draw();
-    void advanceAnimations();
+    void advance(float seconds) override;
+    bool moving() const override;
+    Scene layout(Renderer& renderer) override;
+    void laidOut() override;
+    void closed() override;
+    std::optional<Control> under() const override;
+    void clickedElsewhere() override;
+    bool onPanel() const override { return placed_ && LayerWindow::onPanel(); }
     LauncherState gather();
     void rebuild();
     void rank(const std::string& query);
@@ -171,45 +163,13 @@ private:
     void setQuery(std::string query);
     void changed();
     std::shared_ptr<const Image> iconOf(int app);
-    bool outsidePanel() const;
-    void setInputRegion();
-    void syncGrab();
-    void setScale(std::uint32_t scale120);
 
-    static void onConfigure(void* data, zwlr_layer_surface_v1* layerSurface, std::uint32_t serial,
-                            std::uint32_t width, std::uint32_t height);
-    static void onClosed(void* data, zwlr_layer_surface_v1* layerSurface);
-    static void onPreferredBufferScale(void* data, wl_surface* surface, std::int32_t factor);
-    static void onFractionalScale(void* data, wp_fractional_scale_v1* object, std::uint32_t scale120);
-    static void onFrame(void* data, wl_callback* callback, std::uint32_t time);
-    static void onGrabCleared(void* data, hyprland_focus_grab_v1* grab);
-
-    App& app_;
     std::string outputName_;
 
-    wl_surface* surface_ = nullptr;
-    zwlr_layer_surface_v1* layerSurface_ = nullptr;
-    wp_viewport* viewport_ = nullptr;
-    wp_fractional_scale_v1* fractionalScale_ = nullptr;
-    wl_callback* frame_ = nullptr;
-    wl_egl_window* window_ = nullptr;
-    EGLSurface eglSurface_ = EGL_NO_SURFACE;
-    hyprland_focus_grab_v1* grab_ = nullptr;
-    std::chrono::steady_clock::time_point grabStart_{};
     bool grabTried_ = false;
 
-    int width_ = 0;
-    int height_ = 0;
-    std::uint32_t scale120_ = 120;
-    bool dirty_ = false;
-    bool animating_ = false;
-    bool drawn_ = false;
     bool open_ = true;
-    std::chrono::steady_clock::time_point lastFrame_;
 
-    Interaction ui_;
-    Scene scene_;
-    std::optional<Point> pointer_;
     // Whether its place is known, and whether it points at what is there: a mouse that has only rested since the
     // launcher opened does not, and typing puts it aside too.
     bool placed_ = false, aimed_ = false;

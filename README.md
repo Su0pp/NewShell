@@ -698,7 +698,8 @@ Coming from **shell-new**, the old name: its folders are moved to the `newshell`
 | Path | Contents |
 |---|---|
 | `flake.nix`, `nix/` | the package and the NixOS module |
-| `src/app.*` | Wayland connection, globals, monitors and the event loop |
+| `src/app.*`, `src/loop.*` | Wayland connection, globals, monitors and the event loop |
+| `src/app/` | what the shell does with its parts, by subject: devices, music, popups, pictures of the screen, and so on |
 | `src/links.*`, `src/drives.*`, `src/ddc.*`, `src/picker.*` | cables and VPNs, USB drives, monitor brightness, the colour picker |
 | `src/polkit.*`, `src/prompt.*`, `src/idle.*` | password prompts, and what happens when nobody is there |
 | `src/bar.*`, `src/panel.*`, `src/launcher.*`, `src/lock.*`, `src/overview.*`, `src/switcher.*` | the shell's surfaces |
@@ -708,7 +709,8 @@ Coming from **shell-new**, the old name: its folders are moved to the `newshell`
 | `src/greeter*.*` | the login screen, and its setup |
 | `src/share.*` | what an app may see of the screen, asked by the desktop portal |
 | `src/agenda.*`, `src/ical.*`, `src/when.*` | calendars: fetching and reminders, iCalendar files, and events written as text |
-| `src/layer.*`, `src/dock.*`, `src/desk*.*`, `src/menu.*` | the dock, the desktop and their menus |
+| `src/window.*`, `src/layer.*` | what every surface is made of: its scale, its frames and the control under the pointer |
+| `src/dock.*`, `src/desk*.*`, `src/menu.*` | the dock, the desktop and their menus |
 | `src/scene.hpp`, `src/scene/` | what each surface shows and where: one file for each, and `builder.*` with what they share |
 | `src/renderer.*`, `src/text.*`, `src/egl.*` | OpenGL drawing and text |
 | `src/spring.*`, `src/ui.*`, `src/theme.hpp` | motion and the visual theme |
@@ -732,11 +734,12 @@ meson test -C build
 
 | Test | Checks |
 |---|---|
-| `scenes` | lays out every surface in about 260 states, and checks that nothing that can be clicked lies outside its surface |
-| `logic` | the calculator, events and calendars, stitching, lyrics, colours, file search, settings and backups |
-| `clicks` | uses the shell with a mouse and a keyboard in a sway without a screen, and looks at screenshots |
+| `scenes` | lays out every surface in about 270 states, and checks that nothing that can be clicked lies outside its surface |
+| `logic` | the event loop, the calculator, events and calendars, stitching, lyrics, colours, file search, settings and backups |
+| `clicks` | uses nearly every surface with a mouse and a keyboard in a sway without a screen, and looks at screenshots |
 
-`clicks` needs `sway`, `grim`, `wtype` and `wl-clipboard`, and is skipped without them. Set `NEWSHELL_TEST_PICTURES` to a
+`clicks` needs `sway`, `grim`, `wtype`, `wl-clipboard` and `dbus-run-session`, and is skipped without them. It also checks
+that nothing is drawn while nothing moves. Set `NEWSHELL_TEST_PICTURES` to a
 folder to keep its screenshots. None of the tests touch your own settings.
 
 To see whether a change to drawing code changed anything it draws, compare what the surfaces are made of before and after:

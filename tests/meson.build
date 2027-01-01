@@ -7,5 +7,6 @@ test('logic', logic_tests, timeout: 120)
 
 # Uses the whole shell, in a compositor without a screen. Skipped where a program for it is missing.
 mouse = executable('mouse', 'mouse.cpp', protocol_headers, protocol_code, dependencies: wayland_client, build_by_default: false)
-test('clicks', find_program('python3'), args: [files('clicks.py'), newshell, mouse], depends: newshell,
-  timeout: 400, is_parallel: false)
+peer = executable('peer', 'peer.cpp', dependencies: systemd, build_by_default: false)
+test('clicks', find_program('python3'), args: [files('clicks.py'), newshell, mouse, peer], depends: newshell,
+  timeout: 600, is_parallel: false)

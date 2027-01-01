@@ -118,6 +118,9 @@ struct Fades {
 // The height of a romanized line under a lyric line: its rows and a little space above them.
 inline constexpr float romanGap = 5;
 constexpr float romanRoom(int rows, float row) { return rows > 0 ? static_cast<float>(rows) * row + romanGap : 0.0f; }
+// How much of a lyric shows at its height in the list: `above` and `below` are what the list hides at its ends, `sung`
+// (0 to 1) is how much the line is the one being sung.
+float lyricEdge(float centre, const Rect& area, float above, float below, float depth, float sung);
 
 inline constexpr const char* glyphAccount = "\U000F0009";
 inline constexpr const char* glyphLock = "\U000F033E";

@@ -1,7 +1,5 @@
 #pragma once
 
-#include <EGL/egl.h>
-
 #include <chrono>
 #include <cstdint>
 #include <map>
@@ -13,28 +11,22 @@
 #include "capture.hpp"
 #include "hyprland.hpp"
 #include "keys.hpp"
-#include "protocols.hpp"
+#include "layer.hpp"
 #include "scene.hpp"
 #include "spring.hpp"
-#include "target.hpp"
-#include "ui.hpp"
 
 class App;
 
 // The overview: a full-screen layer over a blurred picture of the desktop, with the workspaces
 // along the top and a live preview of each window below. Click a window to go to it, drag it onto
 // a workspace to move it, close it with the cross, Delete, Ctrl+W or a middle click; type to search.
-class Overview : public PointerTarget {
+class Overview : public LayerWindow {
 public:
     Overview(App& app, wl_output* output, std::string outputName, std::shared_ptr<const Image> backdrop);
     ~Overview() override;
-    Overview(const Overview&) = delete;
-    Overview& operator=(const Overview&) = delete;
 
-    wl_surface* surface() const { return surface_; }
     const std::string& outputName() const { return outputName_; }
 
-    void requestRedraw();
     // Fades away. Whoever owns the overview deletes it once finished() is true.
     void close();
     // Escape: a search first, then the overview.
@@ -53,18 +45,13 @@ public:
 
     bool pointerMoved(float x, float y) override;
     void pointerButton(bool pressed) override;
-    void pointerSecondary() override {}
     void pointerMiddle() override;
     void pointerScrolled(int steps) override;
     void pointerLeft() override;
-    bool overClickable() const override { return isClickable(ui_.hovered()); }
 
 private:
     using Clock = std::chrono::steady_clock;
 
-    struct Point {
-        float x, y;
-    };
     struct Win {
         WindowManager::Client client;
         std::shared_ptr<const Image> shot;
@@ -108,47 +95,24 @@ private:
     int pictureEdge() const;
     OverviewGrid grid() const;
 
-    void draw();
-    void advanceAnimations();
+    void advance(float seconds) override;
+    bool moving() const override;
+    Scene layout(Renderer& renderer) override;
+    void laidOut() override;
+    void closed() override;
+    std::optional<Control> under() const override;
+    void underlay(Renderer& renderer) override;
+    void clickedElsewhere() override;
+    bool onPanel() const override { return pointer_.has_value(); }
     OverviewState gather();
-    void syncGrab();
-    void setScale(std::uint32_t scale120);
 
-    static void onConfigure(void* data, zwlr_layer_surface_v1* layerSurface, std::uint32_t serial,
-                            std::uint32_t width, std::uint32_t height);
-    static void onClosed(void* data, zwlr_layer_surface_v1* layerSurface);
-    static void onPreferredBufferScale(void* data, wl_surface* surface, std::int32_t factor);
-    static void onFractionalScale(void* data, wp_fractional_scale_v1* object, std::uint32_t scale120);
-    static void onFrame(void* data, wl_callback* callback, std::uint32_t time);
-    static void onGrabCleared(void* data, hyprland_focus_grab_v1* grab);
-
-    App& app_;
     std::string outputName_;
     std::shared_ptr<const Image> backdrop_;
 
-    wl_surface* surface_ = nullptr;
-    zwlr_layer_surface_v1* layerSurface_ = nullptr;
-    wp_viewport* viewport_ = nullptr;
-    wp_fractional_scale_v1* fractionalScale_ = nullptr;
-    wl_callback* frame_ = nullptr;
-    wl_egl_window* window_ = nullptr;
-    EGLSurface eglSurface_ = EGL_NO_SURFACE;
-    hyprland_focus_grab_v1* grab_ = nullptr;
-    Clock::time_point grabStart_{};
     bool grabTried_ = false;
 
-    int width_ = 0;
-    int height_ = 0;
-    std::uint32_t scale120_ = 120;
-    bool dirty_ = false;
-    bool animating_ = false;
-    bool drawn_ = false;
     bool open_ = true;
-    Clock::time_point lastFrame_;
 
-    Interaction ui_;
-    Scene scene_;
-    std::optional<Point> pointer_;
     Spring present_{theme::springEffects};
     Spring scroll_{theme::springSpatial};
     float scrollTarget_ = 0;

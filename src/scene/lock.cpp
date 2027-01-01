@@ -467,14 +467,14 @@ Scene layoutLock(float width, float height, const LockState& state, const Intera
                     const float distance = static_cast<float>(std::abs(i - nearest));
                     base = big ? 1.0f : std::max(0.15f, 0.45f - 0.15f * (distance - 1));
                 }
-                const float edge = clamp01((centre - area.y) / 30) * clamp01((area.y + area.height - centre) / 30);
+                const float near = synced ? clamp01(1 - std::abs(position - static_cast<float>(i))) : 0.0f;
+                const float edge = lyricEdge(centre, area, offset, furthest - offset, 30, near);
                 const float lineAlpha = alpha * base * edge;
                 if (lineAlpha <= 0.01f) continue;
                 const auto& rows = (*state.lyricRows)[static_cast<std::size_t>(i)];
                 TextStyle style = lockLyricStyle(big);
                 style.maxLines = std::max(1, big ? rows.large : rows.small);
             // Its share of the height, as that glides between the two sizes.
-            const float near = synced ? clamp01(1 - std::abs(position - static_cast<float>(i))) : 0.0f;
             const float romanTall = lerp(romanRoom(rows.romanSmall, romanSmallRow),
                                          romanRoom(rows.romanLarge, romanBigRow), near);
             if (romanTall > 0) {

@@ -289,10 +289,8 @@ class Greeter::Surface : public LayerWindow {
 public:
     Surface(Greeter& greeter, App& app, wl_output* output, std::string name)
         : LayerWindow(app, output, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "newshell-greeter"), greeter_(greeter), output_(output), name_(std::move(name)) {
-        zwlr_layer_surface_v1_set_anchor(layer_, ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM |
-                                                     ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT | ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT);
-        zwlr_layer_surface_v1_set_exclusive_zone(layer_, -1);
-        zwlr_layer_surface_v1_set_keyboard_interactivity(layer_, ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE);
+        place(everyEdge);
+        takeKeyboard(true);
         present_.setTarget(1.0f);
         map();
     }
@@ -319,19 +317,19 @@ public:
     void pointerScrolled(int steps) override { greeter_.scrolled(steps); }
 
 private:
-    bool advance(float seconds) override {
+    void advance(float seconds) override {
         present_.step(seconds);
         greeter_.stepShake(std::chrono::steady_clock::now());
         if (backdrop_) fade_ = std::min(1.0f, fade_ + seconds / 0.7f);
-        bool moving = !present_.resting() || !greeter_.shake_.resting() || (backdrop_ && fade_ < 1.0f);
+        more_ = !present_.resting() || !greeter_.shake_.resting() || (backdrop_ && fade_ < 1.0f);
         static const char* const buttons[3] = {"suspend", "reboot", "poweroff"};
         for (std::size_t i = 0; i < 3; ++i) {
             arm_[i].setTarget(greeter_.armed_ == buttons[i] ? 1.0f : 0.0f);
             arm_[i].step(seconds);
-            moving |= !arm_[i].resting();
+            more_ |= !arm_[i].resting();
         }
-        return moving;
     }
+    bool moving() const override { return more_; }
 
     Scene layout(Renderer& renderer) override {
         if (!backdrop_) {
@@ -358,6 +356,7 @@ private:
     std::array<Spring, 3> arm_{Spring{theme::springSpatial}, Spring{theme::springSpatial}, Spring{theme::springSpatial}};
     std::shared_ptr<const Image> backdrop_;
     float fade_ = 0;
+    bool more_ = false;  // something has not come to rest
 };
 
 // ---- The greeter --------------------------------------------------------------------------------------------

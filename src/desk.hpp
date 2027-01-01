@@ -34,7 +34,6 @@ public:
     void pointerSecondary() override { pointerButton(true); }
 
 private:
-    bool advance(float) override { return false; }
     Scene layout(Renderer&) override { return {}; }
     bool blank() const override { return true; }
     std::string outputName_;
@@ -68,7 +67,6 @@ public:
 
 private:
     using Clock = std::chrono::steady_clock;
-    bool advance(float) override { return false; }
     Scene layout(Renderer& renderer) override;
     bool blank() const override;
 

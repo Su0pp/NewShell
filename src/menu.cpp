@@ -15,10 +15,8 @@ ContextMenu::ContextMenu(App& app, wl_output* output, std::string outputName, fl
                          std::vector<MenuEntry> entries)
     : LayerWindow(app, output, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "newshell-menu"), outputName_(std::move(outputName)), resting_(app, outputName_), x_(x), y_(y),
       fromBottom_(fromBottom), entries_(std::move(entries)) {
-    zwlr_layer_surface_v1_set_anchor(layer_, ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM |
-                                                 ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT | ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT);
-    zwlr_layer_surface_v1_set_exclusive_zone(layer_, -1);
-    zwlr_layer_surface_v1_set_keyboard_interactivity(layer_, ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE);
+    place(everyEdge);
+    takeKeyboard(true);
     present_.setTarget(1.0f);
     map();
 }
@@ -27,7 +25,7 @@ void ContextMenu::close() {
     if (!open_) return;
     open_ = false;
     present_.setTarget(0.0f);
-    zwlr_layer_surface_v1_set_keyboard_interactivity(layer_, ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE);
+    takeKeyboard(false);
     setInput({});
     requestRedraw();
 }
@@ -55,6 +53,7 @@ void ContextMenu::typed(const KeyPress& press) {
 bool ContextMenu::pointerMoved(float x, float y) {
     if (resting_.settling())
         if (const auto real = resting_.ask()) std::tie(x, y) = *real;
+    if (pointer_ && (pointer_->x != x || pointer_->y != y)) moved_ = true;
     return LayerWindow::pointerMoved(x, y);
 }
 
@@ -73,11 +72,6 @@ void ContextMenu::pointerButton(bool pressed) {
         if (clicked.kind == ControlKind::MenuItem && moved_) choose(std::atoi(clicked.id.c_str()));
     }
     requestRedraw();
-}
-
-bool ContextMenu::advance(float seconds) {
-    present_.step(seconds);
-    return !present_.resting();
 }
 
 Scene ContextMenu::layout(Renderer& renderer) {

@@ -122,6 +122,14 @@ void Builder::player(const Rect& shown, float left, float transportX, float rowY
     }
 }
 
+// Lines at the edges of a list of lyrics fade out instead of being cut. The first and the last rest near an edge
+// with nothing beyond it, and do not fade; nor does the line being sung.
+float lyricEdge(float centre, const Rect& area, float above, float below, float depth, float sung) {
+    const float upper = lerp(1.0f, clamp01((centre - area.y) / depth), clamp01(above / 16));
+    const float lower = lerp(1.0f, clamp01((area.y + area.height - centre) / depth), clamp01(below / 16));
+    return lerp(upper * lower, 1.0f, sung);
+}
+
 // The lyrics beside the player in the popup: the line being sung large and bright, the
 // others smaller and fading with their distance from it. The list glides so that the
 // sung line stays a little above the middle; the wheel moves it by hand for a while.
@@ -190,16 +198,14 @@ void Builder::lyricColumn(const Rect& shown, float left, float bottom, float opa
             base = lerp(base, std::max(base, 0.65f), away);  // scrolled by hand: to be read
             if (!big) base = lerp(base, std::max(base, 0.85f), hover);
         }
-        // Lines at the edges fade out instead of being cut.
-        const float edge = clamp01((centre - area.y) / 48) *
-                           clamp01((area.y + area.height - centre) / 48);
+        const float near = synced ? clamp01(1 - std::abs(position - static_cast<float>(i))) : 0.0f;
+        const float edge = lyricEdge(centre, area, offset, furthest - offset, 48, near * (1 - away));
         const float alpha = opacity * base * edge;
         if (alpha > 0.01f) {
             const auto& rows = (*state.lyricRows)[static_cast<std::size_t>(i)];
             TextStyle style = lyricStyle(big);
             style.maxLines = std::max(1, big ? rows.large : rows.small);
             // Its share of the height, as that glides between the two sizes.
-            const float near = synced ? clamp01(1 - std::abs(position - static_cast<float>(i))) : 0.0f;
             const float romanTall = lerp(romanRoom(rows.romanSmall, romanSmallRow),
                                          romanRoom(rows.romanLarge, romanBigRow), near);
             if (romanTall > 0) {

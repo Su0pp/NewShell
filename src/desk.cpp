@@ -3,8 +3,6 @@
 #include <algorithm>
 #include <cmath>
 
-#include <wayland-egl.h>
-
 #include "app.hpp"
 #include "menu.hpp"
 
@@ -105,10 +103,8 @@ Desk::~Desk() = default;
 
 KeyHold::KeyHold(App& app, wl_output* output, std::string outputName)
     : LayerWindow(app, output, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "newshell-typing"), outputName_(std::move(outputName)) {
-    zwlr_layer_surface_v1_set_anchor(layer_, ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM |
-                                                 ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT | ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT);
-    zwlr_layer_surface_v1_set_exclusive_zone(layer_, -1);
-    zwlr_layer_surface_v1_set_keyboard_interactivity(layer_, ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE);
+    place(everyEdge);
+    takeKeyboard(true);
     map();
 }
 

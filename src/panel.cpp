@@ -2,14 +2,10 @@
 
 #include <sys/statvfs.h>
 
-#include <wayland-egl.h>
-
 #include <algorithm>
 #include <chrono>
 #include <cmath>
-#include <cstdio>
 #include <cstdlib>
-#include <stdexcept>
 
 #include "app.hpp"
 #include "config.hpp"
@@ -25,56 +21,21 @@ constexpr int edgeOffset = theme::barHeight + 2 * theme::barMargin - 4;
 }  // namespace
 
 Panel::Panel(App& app, wl_output* output, std::string outputName)
-    : app_(app), outputName_(std::move(outputName)) {
-    static const wl_surface_listener surfaceListener = {
-        .enter = [](void*, wl_surface*, wl_output*) {},
-        .leave = [](void*, wl_surface*, wl_output*) {},
-        .preferred_buffer_scale = onPreferredBufferScale,
-        .preferred_buffer_transform = [](void*, wl_surface*, std::uint32_t) {},
-    };
-    static const zwlr_layer_surface_v1_listener layerListener = {
-        .configure = onConfigure,
-        .closed = onClosed,
-    };
-    static const wp_fractional_scale_v1_listener fractionalListener = {
-        .preferred_scale = onFractionalScale,
-    };
-
-    surface_ = wl_compositor_create_surface(app_.compositor());
-    wl_surface_add_listener(surface_, &surfaceListener, this);
-    if (app_.viewporter()) {
-        viewport_ = wp_viewporter_get_viewport(app_.viewporter(), surface_);
-        if (app_.fractionalScaleManager()) {
-            fractionalScale_ = wp_fractional_scale_manager_v1_get_fractional_scale(
-                app_.fractionalScaleManager(), surface_);
-            wp_fractional_scale_v1_add_listener(fractionalScale_, &fractionalListener, this);
-        }
-    }
-
-    layerSurface_ = zwlr_layer_shell_v1_get_layer_surface(
-        app_.layerShell(), surface_, output, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "newshell-panel");
-    zwlr_layer_surface_v1_add_listener(layerSurface_, &layerListener, this);
+    : LayerWindow(app, output, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "newshell-panel"), outputName_(std::move(outputName)) {
+    width_ = static_cast<int>(hubSurfaceWidth);
+    height_ = 600;
     const bool bottom = app_.atBottom();
-    zwlr_layer_surface_v1_set_anchor(layerSurface_,
-                                     ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP |
-                                         ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM |
-                                         ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT);
-    zwlr_layer_surface_v1_set_size(layerSurface_, static_cast<std::uint32_t>(hubSurfaceWidth), 0);
-    zwlr_layer_surface_v1_set_margin(layerSurface_, bottom ? 0 : edgeOffset, 0,
-                                     bottom ? edgeOffset : 0, 0);
-    // Not pushed aside by the bar's reserved space: the margin already clears it.
-    zwlr_layer_surface_v1_set_exclusive_zone(layerSurface_, -1);
-    // Exclusive: the click that opened the panel came before it could ask for
-    // focus, and Escape has to work at once.
-    zwlr_layer_surface_v1_set_keyboard_interactivity(
-        layerSurface_, ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE);
+    place(edgeTop | edgeBottom | edgeRight, hubSurfaceWidth);
+    zwlr_layer_surface_v1_set_margin(layer_, bottom ? 0 : edgeOffset, 0, bottom ? edgeOffset : 0, 0);
+    // The click that opened the panel came before it could ask for the focus, and Escape has to work at once.
+    takeKeyboard(true);
 
     user_ = sys::userName();
     uptime_ = sys::uptimeText();
     uptimeRead_ = std::chrono::steady_clock::now();
     app_.lookAtBrightness();
     slide_.setTarget(1.0f);
-    wl_surface_commit(surface_);
+    map();
 }
 
 Panel::~Panel() {
@@ -82,22 +43,6 @@ Panel::~Panel() {
     if (Bluetooth* bluetooth = app_.bluetooth()) bluetooth->setScanning(false);
     if (Wifi* wifi = app_.wifi()) wifi->setWatching(false);
     closePrompt();
-    if (grab_) hyprland_focus_grab_v1_destroy(grab_);
-    if (frame_) wl_callback_destroy(frame_);
-    if (eglSurface_ != EGL_NO_SURFACE) app_.egl().destroySurface(eglSurface_);
-    if (window_) wl_egl_window_destroy(window_);
-    if (fractionalScale_) wp_fractional_scale_v1_destroy(fractionalScale_);
-    if (viewport_) wp_viewport_destroy(viewport_);
-    if (layerSurface_) zwlr_layer_surface_v1_destroy(layerSurface_);
-    if (surface_) wl_surface_destroy(surface_);
-}
-
-void Panel::requestRedraw() {
-    if (frame_) {
-        dirty_ = true;
-    } else {
-        draw();
-    }
 }
 
 void Panel::close() {
@@ -113,13 +58,9 @@ void Panel::close() {
         if (bluetooth->state().prompt.kind != BluetoothState::Prompt::Kind::None) bluetooth->answer(false);
     }
     if (Wifi* wifi = app_.wifi()) wifi->setWatching(false);
-    if (grab_) {
-        hyprland_focus_grab_v1_destroy(grab_);
-        grab_ = nullptr;
-    }
+    endGrab();
     // Nothing is typed into a panel on its way out.
-    zwlr_layer_surface_v1_set_keyboard_interactivity(
-        layerSurface_, ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE);
+    takeKeyboard(false);
     app_.panelChanged();
     requestRedraw();
 }
@@ -130,8 +71,7 @@ void Panel::reopen() {
     slide_.setTarget(1.0f);
     closedByClick_ = false;
     grabTried_ = false;
-    zwlr_layer_surface_v1_set_keyboard_interactivity(
-        layerSurface_, ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE);
+    takeKeyboard(true);
     syncWifi();
     app_.panelChanged();
     requestRedraw();
@@ -351,18 +291,16 @@ void Panel::typed(const KeyPress& press) {
     requestRedraw();
 }
 
-void Panel::advanceAnimations() {
-    const auto now = std::chrono::steady_clock::now();
-    if (animating_) {
-        const float elapsed = std::chrono::duration<float>(now - lastFrame_).count();
-        const float seconds = std::min(elapsed, 0.05f) * theme::motionSpeed;
-        ui_.advance(seconds);
-        slide_.step(seconds);
-        page_.step(seconds);
-        power_.step(seconds);
-        for (Spring& tile : tiles_) tile.step(seconds);
-    }
-    lastFrame_ = now;
+void Panel::advance(float seconds) {
+    slide_.step(seconds);
+    page_.step(seconds);
+    power_.step(seconds);
+    for (Spring& tile : tiles_) tile.step(seconds);
+}
+
+bool Panel::moving() const {
+    const auto resting = [](const Spring& spring) { return spring.resting(); };
+    return !resting(slide_) || !resting(page_) || !resting(power_) || !std::ranges::all_of(tiles_, resting);
 }
 
 // The list or the history, with the scroll position it is at.
@@ -503,113 +441,32 @@ HubState Panel::gather() {
     return state;
 }
 
-void Panel::draw() {
-    if (width_ <= 0 || height_ <= 0) return;  // not configured yet
+Scene Panel::layout(Renderer&) { return layoutHub(static_cast<float>(width_), static_cast<float>(height_), gather(), ui_); }
 
-    const int bufferWidth = static_cast<int>((std::int64_t{width_} * scale120_ + 60) / 120);
-    const int bufferHeight = static_cast<int>((std::int64_t{height_} * scale120_ + 60) / 120);
-    if (viewport_) {
-        wp_viewport_set_destination(viewport_, width_, height_);
-    } else {
-        wl_surface_set_buffer_scale(surface_, static_cast<int>(scale120_ / 120));
-    }
-    if (!window_) {
-        window_ = wl_egl_window_create(surface_, bufferWidth, bufferHeight);
-        if (!window_) throw std::runtime_error("wl_egl_window_create failed");
-        eglSurface_ = app_.egl().createSurface(window_);
-    } else {
-        wl_egl_window_resize(window_, bufferWidth, bufferHeight, 0, 0);
-    }
-    app_.egl().makeCurrent(eglSurface_);
-
-    static const wl_callback_listener frameListener = {.done = onFrame};
-    if (frame_) wl_callback_destroy(frame_);
-    frame_ = wl_surface_frame(surface_);
-    wl_callback_add_listener(frame_, &frameListener, this);
-    dirty_ = false;
-
-    advanceAnimations();
-    const HubState state = gather();
-    // The first frame must not be a still one: the slide has to start.
-    scene_ = layoutHub(static_cast<float>(width_), static_cast<float>(height_), state, ui_);
+void Panel::laidOut() {
     bluetoothScroll_ = std::clamp(bluetoothScroll_, 0, std::max(0, scene_.hiddenDevicesBt));
     notesScroll_ = std::clamp(notesScroll_, 0, std::max(0, scene_.hiddenNotes));
-    setInputRegion();
-    syncGrab();
-    if (pointer_) {
-        const Control under = scene_.controlAt(pointer_->x, pointer_->y);
-        if (under != ui_.hovered()) {
-            ui_.hover(under);
-            if (app_.input()) app_.input()->updateCursor();
-        }
-    }
-    const auto resting = [](const Spring& spring) { return spring.resting(); };
-    animating_ = ui_.moving() || !resting(slide_) || !resting(page_) || !resting(power_) ||
-                 !std::ranges::all_of(tiles_, resting);
-
-    Renderer& renderer = app_.renderer();
-    renderer.begin(width_, height_, bufferWidth, bufferHeight);
-    for (const Shape& shape : scene_.shapes) renderer.roundedRect(shape.rect, shape.radii, shape.color);
-    for (const Wave& w : scene_.waves)
-        renderer.wave(w.x, w.y, w.width, w.amplitude, w.wavelength, w.phase, w.thickness, w.color);
-    for (const Picture& picture : scene_.pictures)
-        renderer.picture(picture.rect, picture.radius, *picture.image, picture.opacity, picture.fill);
-    for (const Label& label : scene_.labels)
-        renderer.text(label.box, label.text, label.style, label.opacity, label.alignLeft);
-    for (const Layer* layer : {&scene_.status, &scene_.deviceList, &scene_.top}) {
-        for (const Shape& shape : layer->shapes)
-            renderer.roundedRect(shape.rect, shape.radii, shape.color);
-        for (const Wave& w : layer->waves)
-            renderer.wave(w.x, w.y, w.width, w.amplitude, w.wavelength, w.phase, w.thickness, w.color);
-        for (const Picture& picture : layer->pictures)
-            renderer.picture(picture.rect, picture.radius, *picture.image, picture.opacity, picture.fill);
-        for (const Label& label : layer->labels)
-            renderer.text(label.box, label.text, label.style, label.opacity, label.alignLeft);
-    }
-    app_.egl().swap(eglSurface_, {});
-    drawn_ = true;
-    dirty_ = animating_;
-}
-
-void Panel::setInputRegion() {
-    wl_region* region = wl_compositor_create_region(app_.compositor());
     // Once it is on its way out, clicks go through to the windows below.
-    if (open_) wl_region_add(region, 0, 0, width_, height_);
-    wl_surface_set_input_region(surface_, region);
-    wl_region_destroy(region);
+    setInput(open_ ? std::vector<Rect>{whole()} : std::vector<Rect>{});
+    if (open_ && !grabTried_) {
+        grabTried_ = true;
+        grabFocus();
+    }
 }
 
-void Panel::onGrabCleared(void* data, hyprland_focus_grab_v1* grab) {
-    auto& panel = *static_cast<Panel*>(data);
-    hyprland_focus_grab_v1_destroy(grab);
-    panel.grab_ = nullptr;
-    // Same care as for a bar's popup: not while the pointer is on the panel, and
-    // not in the first moments, when the compositor is only settling.
-    const bool onPanel = panel.pointer_ && !panel.outsidePanel();
-    const bool fresh = std::chrono::steady_clock::now() - panel.grabStart_ < 400ms;
-    if (onPanel || fresh || !panel.open_) return;
-    panel.closedByClick_ = true;
-    panel.close();
+void Panel::clickedElsewhere() {
+    if (!open_) return;
+    closedByClick_ = true;
+    close();
 }
 
-void Panel::syncGrab() {
-    static const bool noGrab = std::getenv("NEWSHELL_NO_FOCUS_GRAB") != nullptr;
-    if (!open_ || grab_ || grabTried_ || noGrab || !app_.focusGrabManager()) return;
-    grabTried_ = true;
-    grabStart_ = std::chrono::steady_clock::now();
-    static const hyprland_focus_grab_v1_listener grabListener = {.cleared = onGrabCleared};
-    grab_ = hyprland_focus_grab_manager_v1_create_grab(app_.focusGrabManager());
-    hyprland_focus_grab_v1_add_listener(grab_, &grabListener, this);
-    hyprland_focus_grab_v1_add_surface(grab_, surface_);
-    hyprland_focus_grab_v1_commit(grab_);
-}
-
-bool Panel::outsidePanel() const {
-    if (!pointer_) return false;
-    return std::ranges::none_of(scene_.popupPanels, [&](const Rect& panel) {
-        return pointer_->x >= panel.x && pointer_->x < panel.x + panel.width &&
-               pointer_->y >= panel.y && pointer_->y < panel.y + panel.height;
-    });
+void Panel::closed() {
+    // The compositor took the surface away: there is nothing left to slide out.
+    open_ = false;
+    slide_.jump(0.0f);
+    slide_.setTarget(0.0f);
+    drawn_ = true;
+    app_.panelChanged();
 }
 
 bool Panel::pointerMoved(float x, float y) {
@@ -634,7 +491,7 @@ void Panel::pointerButton(bool pressed) {
             requestRedraw();
             return;
         }
-        if (outsidePanel()) {
+        if (outsidePanels()) {
             closedByClick_ = true;
             close();
             return;
@@ -948,45 +805,3 @@ void Panel::activate(const Control& clicked, std::optional<float> seek) {
     }
 }
 
-void Panel::setScale(std::uint32_t scale120) {
-    if (scale120 == 0 || scale120 == scale120_) return;
-    scale120_ = scale120;
-    requestRedraw();
-}
-
-void Panel::onConfigure(void* data, zwlr_layer_surface_v1* layerSurface, std::uint32_t serial,
-                        std::uint32_t width, std::uint32_t height) {
-    auto& panel = *static_cast<Panel*>(data);
-    zwlr_layer_surface_v1_ack_configure(layerSurface, serial);
-    panel.width_ = width ? static_cast<int>(width) : static_cast<int>(hubSurfaceWidth);
-    panel.height_ = height ? static_cast<int>(height) : 600;
-    panel.animating_ = true;  // so the slide starts from the first frame
-    panel.lastFrame_ = std::chrono::steady_clock::now();
-    panel.draw();
-}
-
-void Panel::onClosed(void* data, zwlr_layer_surface_v1*) {
-    // The compositor took the surface away: slide out is moot.
-    auto& panel = *static_cast<Panel*>(data);
-    panel.open_ = false;
-    panel.slide_.jump(0.0f);
-    panel.slide_.setTarget(0.0f);
-    panel.drawn_ = true;
-    panel.app_.panelChanged();
-}
-
-void Panel::onPreferredBufferScale(void* data, wl_surface*, std::int32_t factor) {
-    auto& panel = *static_cast<Panel*>(data);
-    if (!panel.fractionalScale_) panel.setScale(static_cast<std::uint32_t>(std::max(factor, 1)) * 120);
-}
-
-void Panel::onFractionalScale(void* data, wp_fractional_scale_v1*, std::uint32_t scale120) {
-    static_cast<Panel*>(data)->setScale(scale120);
-}
-
-void Panel::onFrame(void* data, wl_callback* callback, std::uint32_t) {
-    auto& panel = *static_cast<Panel*>(data);
-    wl_callback_destroy(callback);
-    panel.frame_ = nullptr;
-    if (panel.dirty_) panel.draw();
-}

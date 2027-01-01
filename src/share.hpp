@@ -111,7 +111,11 @@ private:
         Clock::time_point asked{};
     };
 
-    bool advance(float seconds) override;
+    void advance(float seconds) override {
+        present_.step(seconds);
+        scroll_.step(seconds);
+    }
+    bool moving() const override { return !present_.resting() || !scroll_.resting(); }
     Scene layout(Renderer& renderer) override;
     bool blank() const override { return hidden_; }
     int count() const;
@@ -170,14 +174,13 @@ public:
     void pointerSecondary() override { cancelled_ = true; }
 
 private:
-    bool advance(float) override { return false; }
     Scene layout(Renderer& renderer) override;
     bool usable() const { return area_.width >= 16 && area_.height >= 16; }
     void accept();
 
     std::string outputName_;
     Rect area_{};
-    std::pair<float, float> from_{0, 0};
+    Point from_{0, 0};
     bool drawing_ = false, cancelled_ = false;
     std::optional<Result> result_;
 };

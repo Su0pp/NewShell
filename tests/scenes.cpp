@@ -2,6 +2,7 @@
 //
 // `scene-tests --dump <file>` writes down all that was drawn instead. Two such files are the same when nothing was changed
 // for the eye, which is what moving drawing code around should give.
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -30,7 +31,7 @@ void dump(std::ostream& out, const View& view) {
     const Scene s = view.layout();
     out << "== " << view.name << '\n';
     dump(out, s);
-    for (const Layer* layer : {&s.status, &s.deviceList, &s.top, &s.list}) {
+    for (const Layer* layer : {&s.status, &s.deviceList, &s.top, &s.list, &s.over}) {
         out << "layer\n";
         dump(out, *layer);
     }
@@ -66,8 +67,16 @@ int main(int argc, char** argv) {
             }
         };
         sane(s);
-        for (const Layer* layer : {&s.status, &s.deviceList, &s.top, &s.list}) sane(*layer);
+        for (const Layer* layer : {&s.status, &s.deviceList, &s.top, &s.list, &s.over}) sane(*layer);
         CHECK_THAT(!s.hits.empty() || !view.settled || view.name.starts_with("picker") || view.name.starts_with("osd") || view.name.starts_with("scroll/3"), view.name + ": nothing to click");
+        // (A crowded narrow bar has no room for its middle.) The lyric being sung is as bright as it gets, also when it is the first or the last and lies near the edge.
+        const auto lyric = [&](int line) {
+            const auto found = std::ranges::find(s.labels, std::format("Line number {} of the song", line), &Label::text);
+            return found == s.labels.end() ? -1.0f : found->opacity;
+        };
+        for (const auto& [name, line] : {std::pair{"media, first", 0}, {"media, second", 1}, {"media, last", 23}})
+            if (view.width > 2000 && view.name.find(name) != std::string::npos) CHECK_THAT(lyric(line) > 0.99f, view.name + std::format(": the sung line has an opacity of {}", lyric(line)));
+        if (view.width > 2000 && view.name.find("media, second") != std::string::npos) CHECK_THAT(std::abs(lyric(0) - lyric(2)) < 0.01f, view.name + std::format(": the lines around it have {} and {}", lyric(0), lyric(2)));
         if (!view.settled) continue;
         for (const HitArea& hit : s.hits) {
             const Rect& r = hit.rect;

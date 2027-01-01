@@ -2,132 +2,54 @@
 
 #include "calendar.hpp"
 #include <format>
-#include <wayland-egl.h>
-
 #include <algorithm>
 #include <charconv>
 #include <cmath>
 #include <chrono>
 #include <cstdio>
-#include <cstdlib>
 #include <cstring>
-#include <stdexcept>
 
 #include "app.hpp"
 #include "clock.hpp"
 #include "config.hpp"
 #include "settings.hpp"
 
-Bar::Bar(App& app, Output& output) : app_(app), output_(output) {
-    static const wl_surface_listener surfaceListener = {
-        .enter = [](void*, wl_surface*, wl_output*) {},
-        .leave = [](void*, wl_surface*, wl_output*) {},
-        .preferred_buffer_scale = onPreferredBufferScale,
-        .preferred_buffer_transform = [](void*, wl_surface*, std::uint32_t) {},
-    };
-    static const zwlr_layer_surface_v1_listener layerListener = {
-        .configure = onConfigure,
-        .closed = onClosed,
-    };
-    static const wp_fractional_scale_v1_listener fractionalListener = {
-        .preferred_scale = onFractionalScale,
-    };
-
-    surface_ = wl_compositor_create_surface(app_.compositor());
-    wl_surface_add_listener(surface_, &surfaceListener, this);
-
-    if (app_.viewporter()) {
-        viewport_ = wp_viewporter_get_viewport(app_.viewporter(), surface_);
-        if (app_.fractionalScaleManager()) {
-            fractionalScale_ = wp_fractional_scale_manager_v1_get_fractional_scale(
-                app_.fractionalScaleManager(), surface_);
-            wp_fractional_scale_v1_add_listener(fractionalScale_, &fractionalListener, this);
-        }
-    }
-
-    layerSurface_ = zwlr_layer_shell_v1_get_layer_surface(
-        app_.layerShell(), surface_, output_.handle, ZWLR_LAYER_SHELL_V1_LAYER_TOP, "newshell");
-    zwlr_layer_surface_v1_add_listener(layerSurface_, &layerListener, this);
-
+Bar::Bar(App& app, Output& output)
+    : LayerWindow(app, output.handle, ZWLR_LAYER_SHELL_V1_LAYER_TOP, "newshell"), output_(output) {
+    height_ = theme::surfaceHeight;
     const bool bottom = app_.atBottom();
-    const std::uint32_t edge = bottom ? ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM
-                                      : ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP;
-    zwlr_layer_surface_v1_set_anchor(layerSurface_,
-                                     edge | ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT |
-                                         ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT);
-    // Width 0 means "stretch between the left and right anchors".
-    zwlr_layer_surface_v1_set_size(layerSurface_, 0, theme::surfaceHeight);
-    zwlr_layer_surface_v1_set_margin(layerSurface_,
-                                     bottom ? 0 : theme::barMargin, theme::barMargin,
+    // As wide as the monitor, but for the margins.
+    place((bottom ? edgeBottom : edgeTop) | edgeLeft | edgeRight, 0, theme::surfaceHeight);
+    zwlr_layer_surface_v1_set_margin(layer_, bottom ? 0 : theme::barMargin, theme::barMargin,
                                      bottom ? theme::barMargin : 0, theme::barMargin);
     // Space reserved so windows don't overlap the pills; popups draw over the
     // windows. The compositor adds the edge margin on top of this by itself.
-    zwlr_layer_surface_v1_set_exclusive_zone(layerSurface_, theme::barHeight);
-
-    // The first commit carries no buffer; the compositor replies with configure.
-    wl_surface_commit(surface_);
-}
-
-Bar::~Bar() {
-    if (grab_) hyprland_focus_grab_v1_destroy(grab_);
-    if (frame_) wl_callback_destroy(frame_);
-    if (eglSurface_ != EGL_NO_SURFACE) app_.egl().destroySurface(eglSurface_);
-    if (window_) wl_egl_window_destroy(window_);
-    if (fractionalScale_) wp_fractional_scale_v1_destroy(fractionalScale_);
-    if (viewport_) wp_viewport_destroy(viewport_);
-    if (layerSurface_) zwlr_layer_surface_v1_destroy(layerSurface_);
-    if (surface_) wl_surface_destroy(surface_);
+    zwlr_layer_surface_v1_set_exclusive_zone(layer_, theme::barHeight);
+    map();
 }
 
 void Bar::requestRedraw() {
     wholeFrame_ = true;
-    if (frame_) {
-        dirty_ = true;
-    } else {
-        draw();
-    }
+    LayerWindow::requestRedraw();
 }
 
 void Bar::levelsChanged() {
-    if (scene_.meters.empty()) return;  // no visualizer on this bar
-    if (frame_) {
-        dirty_ = true;
-    } else {
-        draw();
-    }
+    if (!scene_.meters.empty()) LayerWindow::requestRedraw();
 }
 
-void Bar::draw() {
-    if (width_ <= 0 || height_ <= 0) return;  // not configured yet
+void Bar::resized(int width, int height) {
+    const int before = width_;
+    wholeFrame_ = true;
+    if (width != before || !configured_)
+        std::printf("%s: bar is %dx%d logical pixels\n", output_.name.c_str(), width, height ? height : height_);
+    configured(width, height);
+}
 
-    // Buffer size in real pixels, rounded half up as fractional-scale requires.
-    int bufferWidth = static_cast<int>((std::int64_t{width_} * scale120_ + 60) / 120);
-    int bufferHeight = static_cast<int>((std::int64_t{height_} * scale120_ + 60) / 120);
+void Bar::scaleChanged() { std::printf("%s: scale %.3f\n", output_.name.c_str(), scale120_ / 120.0); }
 
-    if (viewport_) {
-        wp_viewport_set_destination(viewport_, width_, height_);
-    } else {
-        wl_surface_set_buffer_scale(surface_, static_cast<int>(scale120_ / 120));
-    }
+void Bar::closed() { output_.bar.reset(); }  // deletes this Bar: touch nothing afterwards
 
-    if (!window_) {
-        window_ = wl_egl_window_create(surface_, bufferWidth, bufferHeight);
-        if (!window_) throw std::runtime_error("wl_egl_window_create failed");
-        eglSurface_ = app_.egl().createSurface(window_);
-    } else {
-        // Resize before making the surface current: the driver may pick the
-        // next buffer then, and it must already have the new size.
-        wl_egl_window_resize(window_, bufferWidth, bufferHeight, 0, 0);
-    }
-    app_.egl().makeCurrent(eglSurface_);
-
-    static const wl_callback_listener frameListener = {.done = onFrame};
-    if (frame_) wl_callback_destroy(frame_);
-    frame_ = wl_surface_frame(surface_);
-    wl_callback_add_listener(frame_, &frameListener, this);
-    dirty_ = false;
-
-    advanceAnimations();
+Scene Bar::layout(Renderer&) {
     ui_.setWorkspaces(app_.workspacesOn(output_.name));
     updateWindow();
     const Media* media = app_.media();
@@ -257,53 +179,22 @@ void Bar::draw() {
     ui_.setPlaying(state.media.playing);
     ui_.setMediaPresent(state.media.available);
     ui_.setVisualizer(state.levels && state.media.available);
-    const std::vector<Rect> metersBefore = std::move(scene_.meters);
-    scene_ = layoutBar(static_cast<float>(width_), static_cast<float>(height_), state, ui_);
+    metersBefore_ = std::move(scene_.meters);
+    return layoutBar(static_cast<float>(width_), static_cast<float>(height_), state, ui_);
+}
+
+void Bar::laidOut() {
     syncPopup();
-    setInputRegion();
-    // Shapes move while animating, possibly under a pointer that does not.
-    if (pointer_) {
-        const Control under = scene_.controlAt(pointer_->x, pointer_->y);
-        if (under != ui_.hovered()) {
-            ui_.hover(under);
-            if (app_.input()) app_.input()->updateCursor();
-        }
-    }
-    animating_ = ui_.moving();
+    // Only the pills take the pointer; clicks in the gaps reach what is below. While a popup is open the whole
+    // surface listens, so a click beside the popup can close it.
+    std::vector<Rect> areas = scene_.pills;
+    if (ui_.popupOpen()) areas.push_back(whole());
+    setInput(areas);
+}
 
-    Renderer& renderer = app_.renderer();
-    renderer.begin(width_, height_, bufferWidth, bufferHeight);
-    for (std::size_t i = 0; i <= scene_.shapes.size(); ++i) {
-        if (scene_.backdrop && i == std::min(scene_.backdropAt, scene_.shapes.size())) {
-            renderer.picture(scene_.backdropRect, scene_.backdropRadius, *scene_.backdrop, scene_.backdropOpacity, true);
-            theme::Color shade = scene_.backdropShade;
-            shade.a *= scene_.backdropOpacity;
-            renderer.roundedRect(scene_.backdropRect, scene_.backdropRadius, shade);
-        }
-        if (i < scene_.shapes.size()) renderer.roundedRect(scene_.shapes[i].rect, scene_.shapes[i].radii, scene_.shapes[i].color);
-    }
-    for (const Picture& picture : scene_.pictures)
-        renderer.picture(picture.rect, picture.radius, *picture.image, picture.opacity);
-    for (const Label& label : scene_.labels)
-        renderer.text(label.box, label.text, label.style, label.opacity, label.alignLeft);
-    for (const Layer* layer : {&scene_.status, &scene_.deviceList, &scene_.top}) {
-        for (const Shape& shape : layer->shapes)
-            renderer.roundedRect(shape.rect, shape.radii, shape.color);
-        for (const Picture& picture : layer->pictures)
-            renderer.picture(picture.rect, picture.radius, *picture.image, picture.opacity);
-        for (const Label& label : layer->labels)
-            renderer.text(label.box, label.text, label.style, label.opacity, label.alignLeft);
-    }
-
-    // Telling the compositor that only the bars changed saves it work.
-    std::vector<EGLint> damage;
-    if (!wholeFrame_ && !animating_) {
-        damage = meterDamage(metersBefore, bufferWidth, bufferHeight);
-    }
-    app_.egl().swap(eglSurface_, damage);  // also commits the surface
-    // While something moves, draw again at the next frame callback.
-    dirty_ = animating_;
-    wholeFrame_ = animating_;
+void Bar::clickedElsewhere() {
+    ui_.closePopup();
+    requestRedraw();
 }
 
 const TrayMenu* Bar::updateTray() {
@@ -344,32 +235,24 @@ const TrayMenu* Bar::updateTray() {
     return menu;
 }
 
-std::vector<EGLint> Bar::meterDamage(const std::vector<Rect>& before, int bufferWidth,
-                                     int bufferHeight) const {
-    const float scaleX = static_cast<float>(bufferWidth) / width_;
-    const float scaleY = static_cast<float>(bufferHeight) / height_;
+// Telling the compositor that only the visualizer's bars changed saves it work.
+std::vector<EGLint> Bar::damage() {
+    const bool all = std::exchange(wholeFrame_, animating_) || animating_;
+    if (all) return {};
+    const float scaleX = static_cast<float>(bufferWidth_) / static_cast<float>(width_);
+    const float scaleY = static_cast<float>(bufferHeight_) / static_cast<float>(height_);
     std::vector<EGLint> rects;  // x, y, width, height, counted from the bottom
-    for (const std::vector<Rect>* meters : {&before, &scene_.meters}) {
+    for (const std::vector<Rect>* meters : {&metersBefore_, &scene_.meters}) {
         for (const Rect& meter : *meters) {
             // A pixel to spare for the soft edges.
             const int left = static_cast<int>(std::floor(meter.x * scaleX)) - 1;
             const int right = static_cast<int>(std::ceil((meter.x + meter.width) * scaleX)) + 1;
             const int top = static_cast<int>(std::floor(meter.y * scaleY)) - 1;
             const int bottom = static_cast<int>(std::ceil((meter.y + meter.height) * scaleY)) + 1;
-            rects.insert(rects.end(), {left, bufferHeight - bottom, right - left, bottom - top});
+            rects.insert(rects.end(), {left, bufferHeight_ - bottom, right - left, bottom - top});
         }
     }
     return rects;
-}
-
-void Bar::advanceAnimations() {
-    const auto now = std::chrono::steady_clock::now();
-    if (animating_) {
-        // Capped so a stalled or hidden monitor does not make motion jump.
-        const float elapsed = std::chrono::duration<float>(now - lastFrame_).count();
-        ui_.advance(std::min(elapsed, 0.05f) * theme::motionSpeed);
-    }
-    lastFrame_ = now;
 }
 
 bool Bar::pointerMoved(float x, float y) {
@@ -726,23 +609,6 @@ void Bar::updateWindow() {
     ui_.setWindow(window, windowIcon_, windowTitleWidth_);
 }
 
-void Bar::onGrabCleared(void* data, hyprland_focus_grab_v1* grab) {
-    auto& bar = *static_cast<Bar*>(data);
-    hyprland_focus_grab_v1_destroy(grab);
-    bar.grab_ = nullptr;
-    // The compositor means a click beyond this surface. It must not be taken at
-    // its word when the pointer is on the popup itself or the grab has only just
-    // begun: that is the compositor clearing it for its own reasons, and closing
-    // would make popups vanish as they open.
-    const bool onPopup = bar.pointer_ && !bar.outsidePopup();
-    const bool fresh = std::chrono::steady_clock::now() - bar.grabStart_ < std::chrono::milliseconds(400);
-    std::fprintf(stderr, "focus grab cleared (%s)\n",
-                 onPopup ? "ignored: pointer on the popup" : fresh ? "ignored: just created" : "closing the popup");
-    if (onPopup || fresh) return;
-    bar.ui_.closePopup();
-    bar.requestRedraw();
-}
-
 // An open popup takes the keyboard, for Escape, and asks Hyprland to tell us
 // about clicks anywhere else. Neither is held while no popup is open, so the
 // bar never gets in the way of typing.
@@ -759,84 +625,10 @@ void Bar::syncPopup() {
     // Exclusive, because the click that opened the popup came before the bar could
     // ask for focus, and "on demand" only gives it on a click. Escape closes the
     // popup, which hands the keyboard back.
-    zwlr_layer_surface_v1_set_keyboard_interactivity(
-        layerSurface_, open ? ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE
-                            : ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE);
+    takeKeyboard(open);
     if (output_.catcher)
         output_.catcher->setActive(open, app_.atBottom(), theme::barMargin, width_, height_);
-    static const bool noGrab = std::getenv("NEWSHELL_NO_FOCUS_GRAB") != nullptr;
-    if (open && !grab_ && app_.focusGrabManager() && !noGrab) {
-        grabStart_ = std::chrono::steady_clock::now();
-        static const hyprland_focus_grab_v1_listener grabListener = {.cleared = onGrabCleared};
-        grab_ = hyprland_focus_grab_manager_v1_create_grab(app_.focusGrabManager());
-        hyprland_focus_grab_v1_add_listener(grab_, &grabListener, this);
-        hyprland_focus_grab_v1_add_surface(grab_, surface_);
-        hyprland_focus_grab_v1_commit(grab_);
-    } else if (!open && grab_) {
-        hyprland_focus_grab_v1_destroy(grab_);
-        grab_ = nullptr;
-    }
+    if (open) grabFocus();
+    else endGrab();
 }
 
-// Only the pills take pointer input; clicks in the gaps reach what is below.
-void Bar::setInputRegion() {
-    wl_region* region = wl_compositor_create_region(app_.compositor());
-    // While a popup is open the whole surface listens, so a click beside the
-    // popup can close it.
-    if (ui_.popupOpen()) wl_region_add(region, 0, 0, width_, height_);
-    for (const Rect& pill : scene_.pills) {
-        wl_region_add(region, static_cast<int>(std::floor(pill.x)),
-                      static_cast<int>(std::floor(pill.y)),
-                      static_cast<int>(std::ceil(pill.width)),
-                      static_cast<int>(std::ceil(pill.height)));
-    }
-    wl_surface_set_input_region(surface_, region);
-    wl_region_destroy(region);
-}
-
-void Bar::setScale(std::uint32_t scale120) {
-    if (scale120 == 0 || scale120 == scale120_) return;
-    scale120_ = scale120;
-    std::printf("%s: scale %.3f\n", output_.name.c_str(), scale120_ / 120.0);
-    requestRedraw();
-}
-
-void Bar::onConfigure(void* data, zwlr_layer_surface_v1* layerSurface, std::uint32_t serial,
-                      std::uint32_t width, std::uint32_t height) {
-    auto& bar = *static_cast<Bar*>(data);
-    zwlr_layer_surface_v1_ack_configure(layerSurface, serial);
-    const int newWidth = static_cast<int>(width);
-    const int newHeight = height ? static_cast<int>(height) : theme::surfaceHeight;
-    if (newWidth != bar.width_ || newHeight != bar.height_) {
-        bar.width_ = newWidth;
-        bar.height_ = newHeight;
-        std::printf("%s: bar is %dx%d logical pixels\n", bar.output_.name.c_str(), newWidth,
-                    newHeight);
-    }
-    // A configure must be answered right away, even if a frame is pending.
-    bar.wholeFrame_ = true;
-    bar.draw();
-}
-
-void Bar::onClosed(void* data, zwlr_layer_surface_v1*) {
-    auto& bar = *static_cast<Bar*>(data);
-    bar.output_.bar.reset();  // deletes this Bar: touch nothing afterwards
-}
-
-void Bar::onPreferredBufferScale(void* data, wl_surface*, std::int32_t factor) {
-    auto& bar = *static_cast<Bar*>(data);
-    // Integer fallback, only used when fractional scaling is unavailable.
-    if (!bar.fractionalScale_) bar.setScale(static_cast<std::uint32_t>(std::max(factor, 1)) * 120);
-}
-
-void Bar::onFractionalScale(void* data, wp_fractional_scale_v1*, std::uint32_t scale120) {
-    static_cast<Bar*>(data)->setScale(scale120);
-}
-
-void Bar::onFrame(void* data, wl_callback* callback, std::uint32_t) {
-    auto& bar = *static_cast<Bar*>(data);
-    wl_callback_destroy(callback);
-    bar.frame_ = nullptr;
-    // Nothing changed means nothing is drawn: an idle bar costs no CPU.
-    if (bar.dirty_) bar.draw();
-}

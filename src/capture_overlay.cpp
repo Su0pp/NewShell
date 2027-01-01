@@ -7,13 +7,11 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstdio>
 #include <cstdlib>
 #include <ctime>
 #include <filesystem>
 #include <format>
 #include <fstream>
-#include <stdexcept>
 
 #include "app.hpp"
 #include "desktop.hpp"
@@ -524,21 +522,10 @@ constexpr float grabDistance = 8;
 
 CaptureOverlay::CaptureOverlay(App& app, wl_output* output, std::string outputName, std::shared_ptr<const Image> frozen,
                                std::vector<CaptureWindow> windows, bool record)
-    : app_(app), outputName_(std::move(outputName)), frozen_(std::move(frozen)), windows_(std::move(windows)) {
-    static const wl_surface_listener surfaceListener = {
-        .enter = [](void*, wl_surface*, wl_output*) {},
-        .leave = [](void*, wl_surface*, wl_output*) {},
-        .preferred_buffer_scale = onPreferredBufferScale,
-        .preferred_buffer_transform = [](void*, wl_surface*, std::uint32_t) {},
-    };
-    static const zwlr_layer_surface_v1_listener layerListener = {
-        .configure = onConfigure,
-        .closed = onClosed,
-    };
-    static const wp_fractional_scale_v1_listener fractionalListener = {
-        .preferred_scale = onFractionalScale,
-    };
-
+    // The name "capture" lets a layer rule (noanim) keep the compositor from fading it out of a picture taken
+    // right after it closes.
+    : LayerWindow(app, output, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "capture"), outputName_(std::move(outputName)),
+      frozen_(std::move(frozen)), windows_(std::move(windows)) {
     const Settings& settings = Settings::get();
     copy_ = settings.captureCopy();
     save_ = settings.captureSave();
@@ -548,47 +535,9 @@ CaptureOverlay::CaptureOverlay(App& app, wl_output* output, std::string outputNa
     record_ = record;
     present_.setTarget(1.0f);
 
-    surface_ = wl_compositor_create_surface(app_.compositor());
-    wl_surface_add_listener(surface_, &surfaceListener, this);
-    if (app_.viewporter()) {
-        viewport_ = wp_viewporter_get_viewport(app_.viewporter(), surface_);
-        if (app_.fractionalScaleManager()) {
-            fractionalScale_ = wp_fractional_scale_manager_v1_get_fractional_scale(app_.fractionalScaleManager(), surface_);
-            wp_fractional_scale_v1_add_listener(fractionalScale_, &fractionalListener, this);
-        }
-    }
-
-    // The namespace "capture" lets a layer rule (noanim) keep the compositor from fading it out
-    // of a picture taken right after it closes.
-    layerSurface_ = zwlr_layer_shell_v1_get_layer_surface(app_.layerShell(), surface_, output,
-                                                          ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "capture");
-    zwlr_layer_surface_v1_add_listener(layerSurface_, &layerListener, this);
-    zwlr_layer_surface_v1_set_anchor(layerSurface_,
-                                     ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM |
-                                         ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT | ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT);
-    zwlr_layer_surface_v1_set_size(layerSurface_, 0, 0);
-    zwlr_layer_surface_v1_set_exclusive_zone(layerSurface_, -1);
-    zwlr_layer_surface_v1_set_keyboard_interactivity(layerSurface_,
-                                                     ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE);
-    wl_surface_commit(surface_);
-}
-
-CaptureOverlay::~CaptureOverlay() {
-    if (frame_) wl_callback_destroy(frame_);
-    if (eglSurface_ != EGL_NO_SURFACE) app_.egl().destroySurface(eglSurface_);
-    if (window_) wl_egl_window_destroy(window_);
-    if (fractionalScale_) wp_fractional_scale_v1_destroy(fractionalScale_);
-    if (viewport_) wp_viewport_destroy(viewport_);
-    if (layerSurface_) zwlr_layer_surface_v1_destroy(layerSurface_);
-    if (surface_) wl_surface_destroy(surface_);
-}
-
-void CaptureOverlay::requestRedraw() {
-    if (frame_) {
-        dirty_ = true;
-    } else {
-        draw();
-    }
+    place(everyEdge);
+    takeKeyboard(true);
+    map();
 }
 
 void CaptureOverlay::close() {
@@ -596,8 +545,7 @@ void CaptureOverlay::close() {
     open_ = false;
     present_.setTarget(0.0f);
     // Gives the keyboard back at once.
-    zwlr_layer_surface_v1_set_keyboard_interactivity(layerSurface_,
-                                                     ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE);
+    takeKeyboard(false);
     requestRedraw();
 }
 
@@ -1152,17 +1100,6 @@ void CaptureOverlay::pointerButton(bool pressed) {
 
 // ---- Drawing ------------------------------------------------------------------------
 
-void CaptureOverlay::advanceAnimations() {
-    const auto now = Clock::now();
-    if (animating_) {
-        const float elapsed = std::chrono::duration<float>(now - lastFrame_).count();
-        const float seconds = std::min(elapsed, 0.05f) * theme::motionSpeed;
-        ui_.advance(seconds);
-        present_.step(seconds);
-    }
-    lastFrame_ = now;
-}
-
 CaptureState CaptureOverlay::gather() {
     CaptureState state;
     state.present = present_.value();
@@ -1229,95 +1166,20 @@ CaptureState CaptureOverlay::gather() {
     return state;
 }
 
-void CaptureOverlay::draw() {
-    if (width_ <= 0 || height_ <= 0) return;
+Scene CaptureOverlay::layout(Renderer&) { return layoutCapture(static_cast<float>(width_), static_cast<float>(height_), gather(), ui_); }
 
-    const int bufferWidth = static_cast<int>((std::int64_t{width_} * scale120_ + 60) / 120);
-    const int bufferHeight = static_cast<int>((std::int64_t{height_} * scale120_ + 60) / 120);
-    if (viewport_) {
-        wp_viewport_set_destination(viewport_, width_, height_);
-    } else {
-        wl_surface_set_buffer_scale(surface_, static_cast<int>(scale120_ / 120));
-    }
-    if (!window_) {
-        window_ = wl_egl_window_create(surface_, bufferWidth, bufferHeight);
-        if (!window_) throw std::runtime_error("wl_egl_window_create failed");
-        eglSurface_ = app_.egl().createSurface(window_);
-    } else {
-        wl_egl_window_resize(window_, bufferWidth, bufferHeight, 0, 0);
-    }
-    app_.egl().makeCurrent(eglSurface_);
+std::optional<Control> CaptureOverlay::under() const { return drag_ == Drag::None ? LayerWindow::under() : std::nullopt; }
 
-    static const wl_callback_listener frameListener = {.done = onFrame};
-    if (frame_) wl_callback_destroy(frame_);
-    frame_ = wl_surface_frame(surface_);
-    wl_callback_add_listener(frame_, &frameListener, this);
-    dirty_ = false;
+void CaptureOverlay::underlay(Renderer& renderer) {
+    const Image* picture = shown_ ? shown_.get() : frozen_.get();
+    if (picture) renderer.picture(whole(), 0.0f, *picture, std::clamp(present_.value(), 0.0f, 1.0f), false);
+}
 
-    advanceAnimations();
-    const CaptureState state = gather();
-    scene_ = layoutCapture(static_cast<float>(width_), static_cast<float>(height_), state, ui_);
-    if (pointer_ && drag_ == Drag::None) {
-        const Control under = scene_.controlAt(pointer_->x, pointer_->y);
-        if (under != ui_.hovered()) {
-            ui_.hover(under);
-            if (app_.input()) app_.input()->updateCursor();
-        }
-    }
-    animating_ = ui_.moving() || !present_.resting();
-
-    Renderer& renderer = app_.renderer();
-    renderer.begin(width_, height_, bufferWidth, bufferHeight);
-    const Rect whole{0, 0, static_cast<float>(width_), static_cast<float>(height_)};
-    if (shown_) renderer.picture(whole, 0.0f, *shown_, std::clamp(state.present, 0.0f, 1.0f), false);
-    else if (frozen_) renderer.picture(whole, 0.0f, *frozen_, std::clamp(state.present, 0.0f, 1.0f), false);
-    for (const Shape& shape : scene_.shapes) renderer.roundedRect(shape.rect, shape.radii, shape.color);
-    for (const Picture& picture : scene_.pictures)
-        renderer.picture(picture.rect, picture.radius, *picture.image, picture.opacity, picture.fill);
-    for (const Label& label : scene_.labels)
-        renderer.text(label.box, label.text, label.style, label.opacity, label.alignLeft);
-    app_.egl().swap(eglSurface_, {});
+void CaptureOverlay::closed() {
+    // The compositor took the surface away: there is nothing left to take leave with.
+    open_ = false;
+    present_.jump(0.0f);
+    present_.setTarget(0.0f);
     drawn_ = true;
-    dirty_ = animating_;
 }
 
-void CaptureOverlay::setScale(std::uint32_t scale120) {
-    if (scale120 == 0 || scale120 == scale120_) return;
-    scale120_ = scale120;
-    requestRedraw();
-}
-
-void CaptureOverlay::onConfigure(void* data, zwlr_layer_surface_v1* layerSurface, std::uint32_t serial,
-                                 std::uint32_t width, std::uint32_t height) {
-    auto& overlay = *static_cast<CaptureOverlay*>(data);
-    zwlr_layer_surface_v1_ack_configure(layerSurface, serial);
-    overlay.width_ = width ? static_cast<int>(width) : 1920;
-    overlay.height_ = height ? static_cast<int>(height) : 1080;
-    overlay.animating_ = true;
-    overlay.lastFrame_ = Clock::now();
-    overlay.draw();
-}
-
-void CaptureOverlay::onClosed(void* data, zwlr_layer_surface_v1*) {
-    auto& overlay = *static_cast<CaptureOverlay*>(data);
-    overlay.open_ = false;
-    overlay.present_.jump(0.0f);
-    overlay.present_.setTarget(0.0f);
-    overlay.drawn_ = true;
-}
-
-void CaptureOverlay::onPreferredBufferScale(void* data, wl_surface*, std::int32_t factor) {
-    auto& overlay = *static_cast<CaptureOverlay*>(data);
-    if (!overlay.fractionalScale_) overlay.setScale(static_cast<std::uint32_t>(std::max(factor, 1)) * 120);
-}
-
-void CaptureOverlay::onFractionalScale(void* data, wp_fractional_scale_v1*, std::uint32_t scale120) {
-    static_cast<CaptureOverlay*>(data)->setScale(scale120);
-}
-
-void CaptureOverlay::onFrame(void* data, wl_callback* callback, std::uint32_t) {
-    auto& overlay = *static_cast<CaptureOverlay*>(data);
-    wl_callback_destroy(callback);
-    overlay.frame_ = nullptr;
-    if (overlay.dirty_) overlay.draw();
-}

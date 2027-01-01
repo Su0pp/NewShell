@@ -8,6 +8,7 @@
 #include <thread>
 
 #include <poll.h>
+#include <unistd.h>
 
 #include "backup.hpp"
 #include "calc.hpp"
@@ -17,6 +18,7 @@
 #include "emoji.hpp"
 #include "files.hpp"
 #include "ical.hpp"
+#include "loop.hpp"
 #include "lyrics.hpp"
 #include "palette.hpp"
 #include "programname.hpp"
@@ -335,6 +337,59 @@ void grid() {
     }
 }
 
+// The parts of the shell take turns, and a round wakes up for each of them.
+void rounds() {
+    struct Service {
+        int pipe[2] = {-1, -1};
+        int wanted = -1;
+        int fd() const { return pipe[0]; }
+        int timeout() const { return wanted; }
+    };
+    Loop loop;
+    std::string turns;
+    std::unique_ptr<Service> service;
+    loop.before([&] { turns += 'a'; });
+    loop.service<Service>(service, [&](Service& it) {
+        char byte = 0;
+        turns += read(it.fd(), &byte, 1) == 1 ? byte : '?';
+    });
+    loop.wait([] { return 30; });
+    loop.before([&] { turns += 'b'; });
+    loop.after([&] { turns += 'z'; });
+    pollfd own[] = {{-1, POLLIN, 0}};
+    const auto round = [&] {
+        turns.clear();
+        const auto start = std::chrono::steady_clock::now();
+        loop.runBefore();
+        CHECK(loop.sleep(own));
+        const auto slept = std::chrono::steady_clock::now() - start;
+        loop.runArrived();
+        loop.runAfter();
+        return slept;
+    };
+    // Nothing there yet: the other part's wait ends the sleep.
+    CHECK(round() >= std::chrono::milliseconds(25));
+    CHECK(turns == "abz");
+    service = std::make_unique<Service>();
+    CHECK(pipe(service->pipe) == 0);
+    CHECK(write(service->pipe[1], "x", 1) == 1);
+    round();
+    CHECK(turns == "abxz");
+    // Its own wait counts as well, without its being named anywhere else.
+    service->wanted = 0;
+    CHECK(round() < std::chrono::milliseconds(25));
+    CHECK(turns == "abz");
+    close(service->pipe[0]);
+    close(service->pipe[1]);
+    service.reset();
+    round();
+    CHECK(turns == "abz");
+    CHECK(sooner(-1, 5) == 5);
+    CHECK(sooner(5, -1) == 5);
+    CHECK(sooner(3, 5) == 3);
+    CHECK(millisecondsUntil(std::chrono::steady_clock::now() - std::chrono::hours(1)) == 0);
+}
+
 }  // namespace
 
 int main() {
@@ -360,6 +415,7 @@ int main() {
     searches(home);
     settingsAndBackups(home);
     grid();
+    rounds();
 
     std::error_code error;
     fs::remove_all(home, error);

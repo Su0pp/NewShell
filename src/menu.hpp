@@ -37,7 +37,8 @@ public:
     void pointerSecondary() override { close(); }
 
 private:
-    bool advance(float seconds) override;
+    void advance(float seconds) override { present_.step(seconds); }
+    bool moving() const override { return !present_.resting(); }
     Scene layout(Renderer& renderer) override;
     void choose(int entry);
 
@@ -47,6 +48,7 @@ private:
     bool fromBottom_, open_ = true;
     std::vector<MenuEntry> entries_;
     int selected_ = -1;  // by the keys
+    bool moved_ = false;  // the pointer has moved over it, not only been there
     Spring present_{theme::springFastSpatial, 0.0f};
     Rect card_{};
 };

@@ -115,9 +115,10 @@ private:
         bool waiting = false;
     };
 
-    bool advance(float seconds) override;
+    void advance(float seconds) override;
     Scene layout(Renderer& renderer) override;
-    void drawn() override;
+    void laidOut() override;
+    bool moving() const override { return more_; }
     bool wanted() const;  // it should be on screen now
     void openPopup(const std::string& key);
     void closePopup();
@@ -128,6 +129,7 @@ private:
 
     std::string outputName_;
     DockMode mode_;
+    bool more_ = false;  // something has not come to rest
     bool top_;  // at the top edge (the bar is at the bottom)
     Spring shown_{theme::springSpatial, 0.0f};
     bool revealed_ = false, menu_ = false;

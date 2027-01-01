@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstdio>
 #include <ctime>
 #include <utility>
 
@@ -49,9 +48,7 @@ ScrollCapture::ScrollCapture(App& app, wl_output* output, std::string outputName
     say("Scroll the page");
     nextFrame_ = Clock::now() + 200ms;
 
-    zwlr_layer_surface_v1_set_anchor(layer_, ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM |
-                                                 ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT | ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT);
-    zwlr_layer_surface_v1_set_exclusive_zone(layer_, -1);
+    place(everyEdge);
     // Not all of the keyboard: the window in the area can be scrolled with its own keys too.
     if (zwlr_layer_surface_v1_get_version(layer_) >= ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_ON_DEMAND_SINCE_VERSION)
         zwlr_layer_surface_v1_set_keyboard_interactivity(layer_, ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_ON_DEMAND);
@@ -301,9 +298,7 @@ void ScrollCapture::pointerButton(bool pressed) {
     requestRedraw();
 }
 
-bool ScrollCapture::advance(float) { return false; }
-
-void ScrollCapture::drawn() {
+void ScrollCapture::laidOut() {
     // Everything but the area takes the pointer.
     const float w = request_.surfaceWidth, h = request_.surfaceHeight;
     const Rect& a = request_.area;

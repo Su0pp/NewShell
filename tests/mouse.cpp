@@ -1,5 +1,5 @@
-// A mouse for a compositor that has none. Reads lines: "move <x> <y>", "down", "up", "wheel <steps>"; each is answered
-// with "ok" once the compositor has it. Usage: mouse <width> <height> of the screen.
+// A mouse for a compositor that has none. Reads lines: "move <x> <y>", "down", "up", "right" (a click with that
+// button), "wheel <steps>"; each is answered with "ok" once the compositor has it. Usage: mouse <width> <height> of the screen.
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -38,6 +38,11 @@ int main(int argc, char** argv) {
             zwlr_virtual_pointer_v1_motion_absolute(mouse, time, x, y, width, height);
         } else if (std::strncmp(line, "down", 4) == 0 || std::strncmp(line, "up", 2) == 0) {
             zwlr_virtual_pointer_v1_button(mouse, time, BTN_LEFT, line[0] == 'd' ? WL_POINTER_BUTTON_STATE_PRESSED : WL_POINTER_BUTTON_STATE_RELEASED);
+        } else if (std::strncmp(line, "right", 5) == 0) {
+            zwlr_virtual_pointer_v1_button(mouse, time, BTN_RIGHT, WL_POINTER_BUTTON_STATE_PRESSED);
+            zwlr_virtual_pointer_v1_frame(mouse);
+            wl_display_roundtrip(display);
+            zwlr_virtual_pointer_v1_button(mouse, ++time, BTN_RIGHT, WL_POINTER_BUTTON_STATE_RELEASED);
         } else if (std::sscanf(line, "wheel %d", &steps) == 1) {
             zwlr_virtual_pointer_v1_axis_source(mouse, WL_POINTER_AXIS_SOURCE_WHEEL);
             zwlr_virtual_pointer_v1_axis_discrete(mouse, time, WL_POINTER_AXIS_VERTICAL_SCROLL, wl_fixed_from_int(15 * steps), steps);

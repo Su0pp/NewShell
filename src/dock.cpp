@@ -501,7 +501,7 @@ void Dock::pointerButton(bool pressed) {
         closing_ = app_.launcherAround();  // this click may be what closes it: it does not open it again
         if (ui_.hovered().kind == ControlKind::DockItem && pointer_) {
             pressKey_ = ui_.hovered().id;
-            pressX_ = pointer_->first;
+            pressX_ = pointer_->x;
         }
         requestRedraw();
         return;
@@ -603,7 +603,7 @@ void Dock::pointerSecondary() {
     if (entries.empty()) return;
     closePopup();
     menu_ = true;
-    app_.openMenu(outputName_, pointer_->first + static_cast<float>(std::max(0, app_.monitorWidth(outputName_) - width_)) / 2, static_cast<float>(depth + 4), !top_, std::move(entries));
+    app_.openMenu(outputName_, pointer_->x + static_cast<float>(std::max(0, app_.monitorWidth(outputName_) - width_)) / 2, static_cast<float>(depth + 4), !top_, std::move(entries));
 }
 
 // ---- Drawing --------------------------------------------------------------------------
@@ -625,12 +625,12 @@ std::size_t Dock::dropPosition() const {
     }
     const float step = cell() + gap;
     const float start = panel_.x + padding + step;  // after the launcher's button
-    const float at = (pointer_->first - start) / step;
+    const float at = (pointer_->x - start) / step;
     if (!pinned && at > static_cast<float>(pins) + 0.6f) return std::string::npos;
     return static_cast<std::size_t>(std::clamp(std::floor(at), 0.0f, static_cast<float>(pins)));
 }
 
-bool Dock::advance(float seconds) {
+void Dock::advance(float seconds) {
     const std::vector<DockApp>& apps = app_.dock().apps();
     shown_.setTarget(wanted() ? 1.0f : 0.0f);
     shown_.step(seconds);
@@ -675,7 +675,7 @@ bool Dock::advance(float seconds) {
     if (divided) x += separator;
     for (const DockApp* app : running) put(*app);
 
-    bool moving = !shown_.resting() || !popup_.resting() || !popupX_.resting();
+    more_ = !shown_.resting() || !popup_.resting() || !popupX_.resting();
     for (auto it = items_.begin(); it != items_.end();) {
         Item& item = it->second;
         if (!here.contains(it->first)) {
@@ -687,13 +687,12 @@ bool Dock::advance(float seconds) {
         item.jump.step(seconds);
         if (item.leaving && item.present.resting()) {
             it = items_.erase(it);
-            moving = true;
+            more_ = true;
             continue;
         }
-        moving |= !item.x.resting() || !item.present.resting() || !item.jump.resting();
+        more_ |= !item.x.resting() || !item.present.resting() || !item.jump.resting();
         ++it;
     }
-    return moving;
 }
 
 Scene Dock::layout(Renderer& renderer) {
@@ -740,7 +739,7 @@ Scene Dock::layout(Renderer& renderer) {
 
         const auto draw = [&](const std::string& key, const Item& item, const DockApp* app) {
             const bool held = key == dragKey_ && pointer_;
-            const float x = held ? pointer_->first - size / 2 : middle + item.x.value();
+            const float x = held ? pointer_->x - size / 2 : middle + item.x.value();
             const Rect box{x, panel_.y + inset, size, size};
             const Control control{ControlKind::DockItem, key};
             const float hover = held ? 1.0f : ui_.hoverAmount(control), press = ui_.pressAmount(control);
@@ -847,7 +846,7 @@ Scene Dock::layout(Renderer& renderer) {
     return scene;
 }
 
-void Dock::drawn() {
+void Dock::laidOut() {
     const float h = static_cast<float>(height_);
     std::vector<Rect> areas;
     if (!wanted()) {

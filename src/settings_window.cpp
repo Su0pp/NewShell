@@ -4,7 +4,6 @@
 #include <cmath>
 #include <cstdlib>
 #include <format>
-#include <stdexcept>
 
 #include "app.hpp"
 #include "settings.hpp"
@@ -16,30 +15,14 @@ constexpr auto blink = 530ms;
 constexpr int leastWidth = 620, leastHeight = 420;
 }  // namespace
 
-SettingsWindow::SettingsWindow(App& app, int page) : app_(app), page_(page) {
-    static const wl_surface_listener surfaceListener = {
-        .enter = [](void*, wl_surface*, wl_output*) {},
-        .leave = [](void*, wl_surface*, wl_output*) {},
-        .preferred_buffer_scale =
-            [](void* data, wl_surface*, std::int32_t factor) {
-                auto& self = *static_cast<SettingsWindow*>(data);
-                if (!self.fractionalScale_) self.setScale(static_cast<std::uint32_t>(std::max(factor, 1)) * 120);
-            },
-        .preferred_buffer_transform = [](void*, wl_surface*, std::uint32_t) {},
-    };
-    static const wp_fractional_scale_v1_listener fractionalListener = {
-        .preferred_scale = [](void* data, wp_fractional_scale_v1*, std::uint32_t scale120) {
-            static_cast<SettingsWindow*>(data)->setScale(scale120);
-        },
-    };
+SettingsWindow::SettingsWindow(App& app, int page) : Window(app), page_(page) {
+    width_ = 1040;
+    height_ = 760;
     static const xdg_surface_listener shellListener = {
         .configure = [](void* data, xdg_surface* surface, std::uint32_t serial) {
             auto& self = *static_cast<SettingsWindow*>(data);
             xdg_surface_ack_configure(surface, serial);
-            if (self.nextWidth_ > 0) self.width_ = self.nextWidth_;
-            if (self.nextHeight_ > 0) self.height_ = self.nextHeight_;
-            self.configured_ = true;
-            self.draw();
+            self.configured(self.nextWidth_, self.nextHeight_);
         },
     };
     static const xdg_toplevel_listener toplevelListener = {
@@ -52,15 +35,6 @@ SettingsWindow::SettingsWindow(App& app, int page) : app_(app), page_(page) {
         .configure_bounds = [](void*, xdg_toplevel*, std::int32_t, std::int32_t) {},
         .wm_capabilities = [](void*, xdg_toplevel*, wl_array*) {},
     };
-    surface_ = wl_compositor_create_surface(app_.compositor());
-    wl_surface_add_listener(surface_, &surfaceListener, this);
-    if (app_.viewporter()) {
-        viewport_ = wp_viewporter_get_viewport(app_.viewporter(), surface_);
-        if (app_.fractionalScaleManager()) {
-            fractionalScale_ = wp_fractional_scale_manager_v1_get_fractional_scale(app_.fractionalScaleManager(), surface_);
-            wp_fractional_scale_v1_add_listener(fractionalScale_, &fractionalListener, this);
-        }
-    }
     shellSurface_ = xdg_wm_base_get_xdg_surface(app_.windowShell(), surface_);
     xdg_surface_add_listener(shellSurface_, &shellListener, this);
     toplevel_ = xdg_surface_get_toplevel(shellSurface_);
@@ -76,38 +50,14 @@ SettingsWindow::~SettingsWindow() {
     if (Displays* displays = app_.displays()) {
         displays->goBack();
     }
-    if (frame_) wl_callback_destroy(frame_);
-    if (eglSurface_ != EGL_NO_SURFACE) app_.egl().destroySurface(eglSurface_);
-    if (window_) wl_egl_window_destroy(window_);
-    if (fractionalScale_) wp_fractional_scale_v1_destroy(fractionalScale_);
-    if (viewport_) wp_viewport_destroy(viewport_);
+    release();
     if (toplevel_) xdg_toplevel_destroy(toplevel_);
     if (shellSurface_) xdg_surface_destroy(shellSurface_);
-    if (surface_) wl_surface_destroy(surface_);
-}
-
-void SettingsWindow::requestRedraw() {
-    if (!configured_) return;
-    if (frame_) dirty_ = true;
-    else draw();
 }
 
 void SettingsWindow::refresh() {
     stale_ = true;
     requestRedraw();
-}
-
-void SettingsWindow::setScale(std::uint32_t scale120) {
-    if (scale120 == 0 || scale120 == scale120_) return;
-    scale120_ = scale120;
-    requestRedraw();
-}
-
-void SettingsWindow::onFrame(void* data, wl_callback* callback, std::uint32_t) {
-    auto& self = *static_cast<SettingsWindow*>(data);
-    wl_callback_destroy(callback);
-    self.frame_ = nullptr;
-    if (self.dirty_) self.draw();
 }
 
 // ---- What is shown ---------------------------------------------------------------------------
@@ -122,7 +72,7 @@ void SettingsWindow::build() {
     measureSettings(items_, app_.renderer(), rowWidth);
 }
 
-float SettingsWindow::maxScroll() const { return std::max(0.0f, scene_.contentHeight - scene_.listClip.height); }
+float SettingsWindow::maxScroll() const { return std::max(0.0f, contentHeight_ - scene_.listClip.height); }
 
 bool SettingsWindow::blocked() const {
     return app_.displays() && app_.displays()->state() == Displays::State::Trial;
@@ -234,7 +184,7 @@ void SettingsWindow::slide() {
     const std::optional<Rect> area = scene_.areaOf({ControlKind::SettingsSlider, sliding_});
     const Settings::Def* def = Settings::get().find(sliding_);
     if (!area || !def || !pointer_) return;
-    const float along = std::clamp((pointer_->first - area->x - theme::sliderHandle / 2.0f) / (area->width - theme::sliderHandle), 0.0f, 1.0f);
+    const float along = std::clamp((pointer_->x - area->x - theme::sliderHandle / 2.0f) / (area->width - theme::sliderHandle), 0.0f, 1.0f);
     const double value = def->min + std::round(std::pow(static_cast<double>(along), settingsCurve(*def)) * (def->max - def->min) / def->step) * def->step;
     if (Settings::get().set(sliding_, value)) changed(sliding_);
 }
@@ -406,23 +356,17 @@ bool SettingsWindow::pointerMoved(float x, float y) {
         return false;
     }
     if (!moving_.empty()) {
-        moveX_ = x - moveFrom_.first;
-        moveY_ = y - moveFrom_.second;
+        moveX_ = x - moveFrom_.x;
+        moveY_ = y - moveFrom_.y;
         requestRedraw();
         return false;
     }
-    const Control control = scene_.controlAt(x, y);
-    if (control == ui_.hovered()) return false;
-    ui_.hover(control);
-    requestRedraw();
-    return true;
+    return Window::pointerMoved(x, y);
 }
 
 void SettingsWindow::pointerLeft() {
-    pointer_.reset();
-    if (held_) return;
-    ui_.leave();
-    requestRedraw();
+    if (held_) pointer_.reset();
+    else Window::pointerLeft();
 }
 
 void SettingsWindow::pointerButton(bool pressed) {
@@ -479,12 +423,12 @@ void SettingsWindow::pointerButton(bool pressed) {
         const std::string moved = std::exchange(moving_, "");
         ui_.release();
         // A few pixels are a click with a shaky hand.
-        if (setup && std::hypot(moveX_, moveY_) > 4 && scene_.arrangeScale > 0) {
+        if (setup && std::hypot(moveX_, moveY_) > 4 && arrangeScale_ > 0) {
             if (Displays* displays = app_.displays()) displays->acknowledge();
-            setup->x += static_cast<int>(std::lround(moveX_ / scene_.arrangeScale));
-            setup->y += static_cast<int>(std::lround(moveY_ / scene_.arrangeScale));
+            setup->x += static_cast<int>(std::lround(moveX_ / arrangeScale_));
+            setup->y += static_cast<int>(std::lround(moveY_ / arrangeScale_));
             // Nearly in line with another's edge is meant to be in line.
-            const int reach = static_cast<int>(12 / scene_.arrangeScale);
+            const int reach = static_cast<int>(12 / arrangeScale_);
             for (const Displays::Setup& other : plan_) {
                 if (&other == setup || !other.enabled) continue;
                 const auto snap = [&](int& at, int size, int start, int length) {
@@ -514,8 +458,8 @@ void SettingsWindow::pointerButton(bool pressed) {
 
 void SettingsWindow::pointerScrolled(int steps) {
     if (blocked()) return;
-    if (!menuKey_.empty() && scene_.menuHidden > 0) {
-        menuScroll_ = std::clamp(menuScroll_ + static_cast<float>(steps) * 38, 0.0f, scene_.menuHidden);
+    if (!menuKey_.empty() && menuHidden_ > 0) {
+        menuScroll_ = std::clamp(menuScroll_ + static_cast<float>(steps) * 38, 0.0f, menuHidden_);
         requestRedraw();
         return;
     }
@@ -608,35 +552,8 @@ void SettingsWindow::typed(const KeyPress& press) {
 
 // ---- Drawing -----------------------------------------------------------------------------------------
 
-void SettingsWindow::draw() {
-    if (!configured_ || closed_ || width_ <= 0 || height_ <= 0) return;
-    const int bufferWidth = static_cast<int>((std::int64_t{width_} * scale120_ + 60) / 120);
-    const int bufferHeight = static_cast<int>((std::int64_t{height_} * scale120_ + 60) / 120);
-    if (viewport_) wp_viewport_set_destination(viewport_, width_, height_);
-    else wl_surface_set_buffer_scale(surface_, static_cast<int>(scale120_ / 120));
-    if (!window_) {
-        window_ = wl_egl_window_create(surface_, bufferWidth, bufferHeight);
-        if (!window_) throw std::runtime_error("wl_egl_window_create failed");
-        eglSurface_ = app_.egl().createSurface(window_);
-    } else {
-        wl_egl_window_resize(window_, bufferWidth, bufferHeight, 0, 0);
-    }
-    app_.egl().makeCurrent(eglSurface_);
-    static const wl_callback_listener frameListener = {.done = onFrame};
-    if (frame_) wl_callback_destroy(frame_);
-    frame_ = wl_surface_frame(surface_);
-    wl_callback_add_listener(frame_, &frameListener, this);
-
-    const auto now = std::chrono::steady_clock::now();
-    if (animating_) {
-        const float seconds = std::min(std::chrono::duration<float>(now - lastFrame_).count(), 0.05f) * theme::motionSpeed;
-        ui_.advance(seconds);
-        scroll_.step(seconds);
-    }
-    lastFrame_ = now;
-
+Scene SettingsWindow::layout(Renderer& renderer) {
     build();
-    Renderer& renderer = app_.renderer();
     SettingsState state;
     state.page = page_;
     state.items = items_;
@@ -665,34 +582,22 @@ void SettingsWindow::draw() {
         state.failed = displays->state() == Displays::State::Failed;
         if (displays->state() == Displays::State::Trial) state.trialLeft = displays->secondsLeft();
     }
-    scene_ = layoutSettings(static_cast<float>(width_), static_cast<float>(height_), state, ui_);
+    SettingsScene scene = layoutSettings(static_cast<float>(width_), static_cast<float>(height_), state, ui_);
+    contentHeight_ = scene.contentHeight;
+    arrangeScale_ = scene.arrangeScale;
+    menuHidden_ = scene.menuHidden;
+    return scene;
+}
+
+void SettingsWindow::laidOut() {
     // The page may have become shorter.
     if (scroll_.target() > maxScroll()) scroll_.setTarget(maxScroll());
-    if (pointer_ && !held_) {
-        const Control under = scene_.controlAt(pointer_->first, pointer_->second);
-        if (under != ui_.hovered()) {
-            ui_.hover(under);
-            if (app_.input()) app_.input()->updateCursor();
-        }
-    }
-    animating_ = ui_.moving() || !scroll_.resting();
-
-    renderer.begin(width_, height_, bufferWidth, bufferHeight);
-    const auto paint = [&](const std::vector<Shape>& shapes, const std::vector<Label>& labels) {
-        for (const Shape& shape : shapes) renderer.roundedRect(shape.rect, shape.radii, shape.color);
-        for (const Label& label : labels) renderer.text(label.box, label.text, label.style, label.opacity, label.alignLeft);
-    };
-    paint(scene_.shapes, scene_.labels);
-    renderer.clip(scene_.listClip);
-    paint(scene_.list.shapes, scene_.list.labels);
-    renderer.unclip();
-    // The question about a new setup lies over an open drag or menu, which it closes.
-    paint(scene_.top.shapes, scene_.top.labels);
     // Opaque all over: what lies behind need not be drawn.
     wl_region* region = wl_compositor_create_region(app_.compositor());
     wl_region_add(region, 0, 0, width_, height_);
     wl_surface_set_opaque_region(surface_, region);
     wl_region_destroy(region);
-    app_.egl().swap(eglSurface_, {});
-    dirty_ = animating_;
 }
+
+// What is being dragged stays the one in hand.
+std::optional<Control> SettingsWindow::under() const { return held_ ? std::nullopt : Window::under(); }

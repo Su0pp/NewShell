@@ -1,7 +1,5 @@
 #pragma once
 
-#include <EGL/egl.h>
-
 #include <array>
 #include <chrono>
 #include <cstdint>
@@ -12,29 +10,23 @@
 #include <utility>
 
 #include "keys.hpp"
-#include "protocols.hpp"
+#include "layer.hpp"
 #include "scene.hpp"
 #include "spring.hpp"
 #include "system.hpp"
-#include "target.hpp"
-#include "ui.hpp"
 
 class App;
 
 // The control centre: a layer-shell surface of its own that slides in from the
 // right edge, beside the bar. It lives from the click on the bar's hub button
 // until its slide out has finished.
-class Panel : public PointerTarget {
+class Panel : public LayerWindow {
 public:
     Panel(App& app, wl_output* output, std::string outputName);
     ~Panel() override;
-    Panel(const Panel&) = delete;
-    Panel& operator=(const Panel&) = delete;
 
-    wl_surface* surface() const { return surface_; }
     const std::string& outputName() const { return outputName_; }
 
-    void requestRedraw();
     // Slides out. Whoever owns the panel deletes it once finished() is true.
     void close();
     void reopen();
@@ -53,18 +45,16 @@ public:
     bool pointerMoved(float x, float y) override;
     void pointerButton(bool pressed) override;
     void pointerSecondary() override;
-    void pointerMiddle() override {}
     void pointerScrolled(int steps) override;
     void pointerLeft() override;
-    bool overClickable() const override { return isClickable(ui_.hovered()); }
 
 private:
-    struct Point {
-        float x, y;
-    };
-
-    void draw();
-    void advanceAnimations();
+    void advance(float seconds) override;
+    bool moving() const override;
+    Scene layout(Renderer& renderer) override;
+    void laidOut() override;
+    void closed() override;
+    void clickedElsewhere() override;
     HubState gather();
     void activate(const Control& clicked, std::optional<float> seek);
     std::optional<float> sliderFraction(const Control& slider) const;
@@ -77,48 +67,15 @@ private:
     WifiPrompt promptView();
     NotesView gatherNotes();
     void closePower();
-    bool outsidePanel() const;
-    void setInputRegion();
-    void syncGrab();
-    void setScale(std::uint32_t scale120);
 
-    static void onConfigure(void* data, zwlr_layer_surface_v1* layerSurface, std::uint32_t serial,
-                            std::uint32_t width, std::uint32_t height);
-    static void onClosed(void* data, zwlr_layer_surface_v1* layerSurface);
-    static void onPreferredBufferScale(void* data, wl_surface* surface, std::int32_t factor);
-    static void onFractionalScale(void* data, wp_fractional_scale_v1* object,
-                                  std::uint32_t scale120);
-    static void onFrame(void* data, wl_callback* callback, std::uint32_t time);
-    static void onGrabCleared(void* data, hyprland_focus_grab_v1* grab);
-
-    App& app_;
     std::string outputName_;
 
-    wl_surface* surface_ = nullptr;
-    zwlr_layer_surface_v1* layerSurface_ = nullptr;
-    wp_viewport* viewport_ = nullptr;
-    wp_fractional_scale_v1* fractionalScale_ = nullptr;
-    wl_callback* frame_ = nullptr;
-    wl_egl_window* window_ = nullptr;
-    EGLSurface eglSurface_ = EGL_NO_SURFACE;
-    hyprland_focus_grab_v1* grab_ = nullptr;
-    std::chrono::steady_clock::time_point grabStart_{};
     bool grabTried_ = false;
 
-    int width_ = 0;
-    int height_ = 0;
-    std::uint32_t scale120_ = 120;
-    bool dirty_ = false;
-    bool animating_ = false;
-    bool drawn_ = false;  // at least one frame has been shown
     bool open_ = true;
-    std::chrono::steady_clock::time_point lastFrame_;
     std::chrono::steady_clock::time_point closedAt_{};
     bool closedByClick_ = false;
 
-    Interaction ui_;
-    Scene scene_;
-    std::optional<Point> pointer_;
     Spring slide_{theme::springSpatial};
     Spring page_{theme::springSpatial};
     Spring power_{theme::springFastSpatial};

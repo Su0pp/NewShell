@@ -1,7 +1,5 @@
 #pragma once
 
-#include <EGL/egl.h>
-
 #include <chrono>
 #include <array>
 #include <cstdint>
@@ -12,12 +10,11 @@
 
 #include "auth.hpp"
 #include "keys.hpp"
-#include "protocols.hpp"
 #include "scene.hpp"
 #include "spring.hpp"
 #include "system.hpp"
+#include "protocols.hpp"
 #include "target.hpp"
-#include "ui.hpp"
 
 class App;
 

@@ -3,8 +3,6 @@
 #include "sun.hpp"
 
 #include <gdk-pixbuf/gdk-pixbuf.h>
-#include <wayland-egl.h>
-
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -270,67 +268,19 @@ double LauncherPrefs::frecency(const std::string& id) const {
 // ---- The launcher ---------------------------------------------------------------------
 
 Launcher::Launcher(App& app, wl_output* output, std::string outputName, std::string startQuery)
-    : app_(app), outputName_(std::move(outputName)), query_(std::move(startQuery)), anchor_(query_.size()), caret_(query_.size()) {
-    static const wl_surface_listener surfaceListener = {
-        .enter = [](void*, wl_surface*, wl_output*) {},
-        .leave = [](void*, wl_surface*, wl_output*) {},
-        .preferred_buffer_scale = onPreferredBufferScale,
-        .preferred_buffer_transform = [](void*, wl_surface*, std::uint32_t) {},
-    };
-    static const zwlr_layer_surface_v1_listener layerListener = {
-        .configure = onConfigure,
-        .closed = onClosed,
-    };
-    static const wp_fractional_scale_v1_listener fractionalListener = {
-        .preferred_scale = onFractionalScale,
-    };
-
+    : LayerWindow(app, output, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "newshell-launcher"), outputName_(std::move(outputName)),
+      query_(std::move(startQuery)), anchor_(query_.size()), caret_(query_.size()) {
     apps_ = scanApplications();
     app_.files().forget();
     rebuild();
 
-    surface_ = wl_compositor_create_surface(app_.compositor());
-    wl_surface_add_listener(surface_, &surfaceListener, this);
-    if (app_.viewporter()) {
-        viewport_ = wp_viewporter_get_viewport(app_.viewporter(), surface_);
-        if (app_.fractionalScaleManager()) {
-            fractionalScale_ = wp_fractional_scale_manager_v1_get_fractional_scale(
-                app_.fractionalScaleManager(), surface_);
-            wp_fractional_scale_v1_add_listener(fractionalScale_, &fractionalListener, this);
-        }
-    }
-
-    layerSurface_ = zwlr_layer_shell_v1_get_layer_surface(
-        app_.layerShell(), surface_, output, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "newshell-launcher");
-    zwlr_layer_surface_v1_add_listener(layerSurface_, &layerListener, this);
-    // No anchors: the compositor puts the surface in the middle of the monitor.
-    zwlr_layer_surface_v1_set_size(layerSurface_,
-                                   static_cast<std::uint32_t>(launcherPanelWidth + 2 * launcherMargin),
-                                   static_cast<std::uint32_t>(launcherPanelHeight + 2 * launcherMargin));
-    zwlr_layer_surface_v1_set_exclusive_zone(layerSurface_, -1);
-    zwlr_layer_surface_v1_set_keyboard_interactivity(
-        layerSurface_, ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE);
+    width_ = static_cast<int>(launcherPanelWidth + 2 * launcherMargin);
+    height_ = static_cast<int>(launcherPanelHeight + 2 * launcherMargin);
+    // No edges: the compositor puts the surface in the middle of the monitor.
+    place(0, static_cast<float>(width_), static_cast<float>(height_));
+    takeKeyboard(true);
     slide_.setTarget(1.0f);
-    wl_surface_commit(surface_);
-}
-
-Launcher::~Launcher() {
-    if (grab_) hyprland_focus_grab_v1_destroy(grab_);
-    if (frame_) wl_callback_destroy(frame_);
-    if (eglSurface_ != EGL_NO_SURFACE) app_.egl().destroySurface(eglSurface_);
-    if (window_) wl_egl_window_destroy(window_);
-    if (fractionalScale_) wp_fractional_scale_v1_destroy(fractionalScale_);
-    if (viewport_) wp_viewport_destroy(viewport_);
-    if (layerSurface_) zwlr_layer_surface_v1_destroy(layerSurface_);
-    if (surface_) wl_surface_destroy(surface_);
-}
-
-void Launcher::requestRedraw() {
-    if (frame_) {
-        dirty_ = true;
-    } else {
-        draw();
-    }
+    map();
 }
 
 void Launcher::close() {
@@ -338,12 +288,8 @@ void Launcher::close() {
     open_ = false;
     closeMenu();
     slide_.setTarget(0.0f);
-    if (grab_) {
-        hyprland_focus_grab_v1_destroy(grab_);
-        grab_ = nullptr;
-    }
-    zwlr_layer_surface_v1_set_keyboard_interactivity(
-        layerSurface_, ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE);
+    endGrab();
+    takeKeyboard(false);
     requestRedraw();
 }
 
@@ -1934,14 +1880,6 @@ std::optional<LauncherPreview> Launcher::previewOf(const Row& row) {
 
 // ---- Pointer --------------------------------------------------------------------------
 
-bool Launcher::outsidePanel() const {
-    if (!pointer_) return false;
-    return std::ranges::none_of(scene_.popupPanels, [&](const Rect& panel) {
-        return pointer_->x >= panel.x && pointer_->x < panel.x + panel.width &&
-               pointer_->y >= panel.y && pointer_->y < panel.y + panel.height;
-    });
-}
-
 // What the mouse points at. Never a row other than the chosen one: only one is lit, whatever moved under the mouse.
 Control Launcher::aim() const {
     if (!pointer_) return {};
@@ -2002,7 +1940,7 @@ void Launcher::pointerButton(bool pressed) {
             placed_ = true;
         }
         // Where a mouse that has not moved is, is not known: its click is meant for what opened the launcher.
-        if (!placed_ || outsidePanel()) {
+        if (!placed_ || outsidePanels()) {
             close();
             return;
         }
@@ -2065,17 +2003,13 @@ void Launcher::pointerScrolled(int steps) {
 
 // ---- Drawing --------------------------------------------------------------------------
 
-void Launcher::advanceAnimations() {
-    const auto now = std::chrono::steady_clock::now();
-    if (animating_) {
-        const float elapsed = std::chrono::duration<float>(now - lastFrame_).count();
-        const float seconds = std::min(elapsed, 0.05f) * theme::motionSpeed;
-        ui_.advance(seconds);
-        slide_.step(seconds);
-        scroll_.step(seconds);
-    }
-    lastFrame_ = now;
+void Launcher::advance(float seconds) {
+    slide_.step(seconds);
+    scroll_.step(seconds);
 }
+
+// A question is taken back after a while, which a frame has to notice.
+bool Launcher::moving() const { return !slide_.resting() || !scroll_.resting() || !confirm_.empty(); }
 
 constexpr auto blinkHalf = std::chrono::milliseconds(530);
 
@@ -2189,139 +2123,32 @@ LauncherState Launcher::gather() {
     return state;
 }
 
-void Launcher::draw() {
-    if (width_ <= 0 || height_ <= 0) return;
+Scene Launcher::layout(Renderer&) { return layoutLauncher(static_cast<float>(width_), static_cast<float>(height_), gather(), ui_); }
 
-    const int bufferWidth = static_cast<int>((std::int64_t{width_} * scale120_ + 60) / 120);
-    const int bufferHeight = static_cast<int>((std::int64_t{height_} * scale120_ + 60) / 120);
-    if (viewport_) {
-        wp_viewport_set_destination(viewport_, width_, height_);
-    } else {
-        wl_surface_set_buffer_scale(surface_, static_cast<int>(scale120_ / 120));
-    }
-    if (!window_) {
-        window_ = wl_egl_window_create(surface_, bufferWidth, bufferHeight);
-        if (!window_) throw std::runtime_error("wl_egl_window_create failed");
-        eglSurface_ = app_.egl().createSurface(window_);
-    } else {
-        wl_egl_window_resize(window_, bufferWidth, bufferHeight, 0, 0);
-    }
-    app_.egl().makeCurrent(eglSurface_);
-
-    static const wl_callback_listener frameListener = {.done = onFrame};
-    if (frame_) wl_callback_destroy(frame_);
-    frame_ = wl_surface_frame(surface_);
-    wl_callback_add_listener(frame_, &frameListener, this);
-    dirty_ = false;
-
-    advanceAnimations();
-    const LauncherState state = gather();
-    scene_ = layoutLauncher(static_cast<float>(width_), static_cast<float>(height_), state, ui_);
-    setInputRegion();
-    syncGrab();
-    if (pointer_ && aimed_) {
-        const Control under = aim();
-        // A row that is being pressed stays: the click is for it.
-        if (under != ui_.hovered() && !ui_.pressed()) {
-            ui_.hover(under);
-            if (app_.input()) app_.input()->updateCursor();
-        }
-    }
-    animating_ = ui_.moving() || !slide_.resting() || !scroll_.resting() || !confirm_.empty();
-
-    Renderer& renderer = app_.renderer();
-    renderer.begin(width_, height_, bufferWidth, bufferHeight);
-    for (const Shape& shape : scene_.shapes) renderer.roundedRect(shape.rect, shape.radii, shape.color);
-    for (const Picture& picture : scene_.pictures)
-        renderer.picture(picture.rect, picture.radius, *picture.image, picture.opacity, picture.fill);
-    for (const Label& label : scene_.labels)
-        renderer.text(label.box, label.text, label.style, label.opacity, label.alignLeft);
-    renderer.clip(scene_.listClip);
-    for (const Shape& shape : scene_.list.shapes) renderer.roundedRect(shape.rect, shape.radii, shape.color);
-    for (const Picture& picture : scene_.list.pictures)
-        renderer.picture(picture.rect, picture.radius, *picture.image, picture.opacity, picture.fill);
-    for (const Label& label : scene_.list.labels)
-        renderer.text(label.box, label.text, label.style, label.opacity, label.alignLeft);
-    renderer.unclip();
-    for (const Shape& shape : scene_.top.shapes) renderer.roundedRect(shape.rect, shape.radii, shape.color);
-    for (const Label& label : scene_.top.labels)
-        renderer.text(label.box, label.text, label.style, label.opacity, label.alignLeft);
-    app_.egl().swap(eglSurface_, {});
-    drawn_ = true;
-    dirty_ = animating_;
-}
-
-void Launcher::setInputRegion() {
-    wl_region* region = wl_compositor_create_region(app_.compositor());
+void Launcher::laidOut() {
     // Only the panel takes clicks, and not once it is on its way out.
-    if (open_) {
-        for (const Rect& panel : scene_.popupPanels)
-            wl_region_add(region, static_cast<int>(panel.x), static_cast<int>(panel.y),
-                          static_cast<int>(panel.width) + 1, static_cast<int>(panel.height) + 1);
+    setInput(open_ ? scene_.popupPanels : std::vector<Rect>{});
+    if (open_ && !grabTried_) {
+        grabTried_ = true;
+        grabFocus();
     }
-    wl_surface_set_input_region(surface_, region);
-    wl_region_destroy(region);
 }
 
-void Launcher::onGrabCleared(void* data, hyprland_focus_grab_v1* grab) {
-    auto& launcher = *static_cast<Launcher*>(data);
-    hyprland_focus_grab_v1_destroy(grab);
-    launcher.grab_ = nullptr;
-    const bool onPanel = launcher.pointer_ && launcher.placed_ && !launcher.outsidePanel();
-    const bool fresh = std::chrono::steady_clock::now() - launcher.grabStart_ < 400ms;
-    if (onPanel || fresh || !launcher.open_) return;
-    launcher.close();
+std::optional<Control> Launcher::under() const {
+    // A row that is being pressed stays: the click is for it.
+    if (!pointer_ || !aimed_ || ui_.pressed()) return std::nullopt;
+    return aim();
 }
 
-void Launcher::syncGrab() {
-    static const bool noGrab = std::getenv("NEWSHELL_NO_FOCUS_GRAB") != nullptr;
-    if (!open_ || grab_ || grabTried_ || noGrab || !app_.focusGrabManager()) return;
-    grabTried_ = true;
-    grabStart_ = std::chrono::steady_clock::now();
-    static const hyprland_focus_grab_v1_listener grabListener = {.cleared = onGrabCleared};
-    grab_ = hyprland_focus_grab_manager_v1_create_grab(app_.focusGrabManager());
-    hyprland_focus_grab_v1_add_listener(grab_, &grabListener, this);
-    hyprland_focus_grab_v1_add_surface(grab_, surface_);
-    hyprland_focus_grab_v1_commit(grab_);
+void Launcher::clickedElsewhere() {
+    if (open_) close();
 }
 
-void Launcher::setScale(std::uint32_t scale120) {
-    if (scale120 == 0 || scale120 == scale120_) return;
-    scale120_ = scale120;
-    requestRedraw();
+void Launcher::closed() {
+    // The compositor took the surface away: there is nothing left to take leave with.
+    open_ = false;
+    slide_.jump(0.0f);
+    slide_.setTarget(0.0f);
+    drawn_ = true;
 }
 
-void Launcher::onConfigure(void* data, zwlr_layer_surface_v1* layerSurface, std::uint32_t serial,
-                           std::uint32_t width, std::uint32_t height) {
-    auto& launcher = *static_cast<Launcher*>(data);
-    zwlr_layer_surface_v1_ack_configure(layerSurface, serial);
-    launcher.width_ = width ? static_cast<int>(width) : static_cast<int>(launcherPanelWidth + 2 * launcherMargin);
-    launcher.height_ = height ? static_cast<int>(height) : static_cast<int>(launcherPanelHeight + 2 * launcherMargin);
-    launcher.animating_ = true;
-    launcher.lastFrame_ = std::chrono::steady_clock::now();
-    launcher.draw();
-}
-
-void Launcher::onClosed(void* data, zwlr_layer_surface_v1*) {
-    auto& launcher = *static_cast<Launcher*>(data);
-    launcher.open_ = false;
-    launcher.slide_.jump(0.0f);
-    launcher.slide_.setTarget(0.0f);
-    launcher.drawn_ = true;
-}
-
-void Launcher::onPreferredBufferScale(void* data, wl_surface*, std::int32_t factor) {
-    auto& launcher = *static_cast<Launcher*>(data);
-    if (!launcher.fractionalScale_) launcher.setScale(static_cast<std::uint32_t>(std::max(factor, 1)) * 120);
-}
-
-void Launcher::onFractionalScale(void* data, wp_fractional_scale_v1*, std::uint32_t scale120) {
-    static_cast<Launcher*>(data)->setScale(scale120);
-}
-
-void Launcher::onFrame(void* data, wl_callback* callback, std::uint32_t) {
-    auto& launcher = *static_cast<Launcher*>(data);
-    wl_callback_destroy(callback);
-    launcher.frame_ = nullptr;
-    if (launcher.dirty_) launcher.draw();
-}

@@ -176,6 +176,7 @@ const std::vector<std::vector<int>>& marks() {
 struct BarOptions {
     std::string popup = {};  // "", "clock", "forecast", "hours", "agenda", "media", "volume", "battery", "tray", "submenu"
     bool bottom = false, media = true, lyrics = false, big = false, pillLyric = false, busy = true, other = false;
+    int line = 5;      // the lyric being sung
     float settle = 0;  // seconds after the popup was asked for; 0: until it rests
 };
 
@@ -210,7 +211,7 @@ Scene bar(float width, float height, const BarOptions& o) {
     s.appIcons[30] = picture(32);
     s.menu = &menu(!o.other);
     if (o.lyrics) {
-        s.lyrics = lyrics(5, !o.other);
+        s.lyrics = lyrics(o.line, !o.other);
         s.lyricRows = lyricRows();
         s.lyricsBig = o.big;
         s.lyricsRoom = o.big;
@@ -232,7 +233,7 @@ Scene bar(float width, float height, const BarOptions& o) {
     ui.setPlaying(o.media && !o.other);
     ui.setVisualizer(o.media && !o.other);
     ui.setLyrics(o.lyrics);
-    ui.setLyricIndex(5, 7);
+    ui.setLyricIndex(static_cast<float>(o.line), 7);
     if (o.pillLyric) ui.setLyricGrow(pillLyricGrow);
     ui.setApps(static_cast<int>(s.audio->apps.size()), 4);
     ui.setHubOpen(o.other);
@@ -429,7 +430,8 @@ void bars(std::vector<View>& views) {
         {"quiet", {.media = false, .busy = false}}, {"busy", {}}, {"other", {.other = true}}, {"lyric in the pill", {.pillLyric = true}},
         {"clock", {.popup = "clock"}}, {"clock without a player", {.popup = "clock", .media = false}}, {"next month", {.popup = "month"}}, {"clock without weather", {.popup = "clock", .other = true}},
         {"forecast", {.popup = "forecast"}}, {"hours", {.popup = "hours"}}, {"events", {.popup = "agenda"}}, {"no events", {.popup = "agenda", .media = false, .other = true}},
-        {"media", {.popup = "media"}}, {"media with little", {.popup = "media", .other = true}}, {"media with lyrics", {.popup = "media", .lyrics = true}}, {"media, big lyrics", {.popup = "media", .lyrics = true, .big = true}},
+        {"media", {.popup = "media"}}, {"media with little", {.popup = "media", .other = true}}, {"media with lyrics", {.popup = "media", .lyrics = true}}, {"media, first lyric", {.popup = "media", .lyrics = true, .line = 0}}, {"media, second lyric", {.popup = "media", .lyrics = true, .big = true, .line = 1}}, {"media, last lyric", {.popup = "media", .lyrics = true, .line = 23}},
+        {"media, big lyrics", {.popup = "media", .lyrics = true, .big = true}},
         {"volume", {.popup = "volume"}}, {"volume with little", {.popup = "volume", .other = true}}, {"devices", {.popup = "devices"}}, {"battery", {.popup = "battery"}}, {"battery charging", {.popup = "battery", .other = true}},
         {"tray menu", {.popup = "tray"}}, {"tray menu loading", {.popup = "tray", .other = true}}, {"submenu", {.popup = "submenu"}},
     };

@@ -319,7 +319,8 @@ struct Scene {
     Layer status;      // the right pill and its popups
     Layer deviceList;  // the audio popup's dropdown
     Layer top;         // above everything: the power menu
-    Layer list;        // the launcher's rows: drawn inside `listClip` only
+    Layer over;        // and above that: a window being dragged in the overview
+    Layer list;        // the launcher's rows: drawn inside `listClip` only, and below `top`
     Rect listClip{};
     std::vector<Rect> pills;
     Rect workspacePill{};  // the workspace pill as drawn; its width is 0 without one

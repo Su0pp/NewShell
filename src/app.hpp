@@ -33,6 +33,7 @@
 #include "icons.hpp"
 #include "input.hpp"
 #include "launcher.hpp"
+#include "loop.hpp"
 #include "bluetooth.hpp"
 #include "keys.hpp"
 #include "agenda.hpp"
@@ -340,7 +341,30 @@ public:
 private:
     void cleanup();
     // One round of the event loop: sleep until something happens, then handle it.
-    void waitForEvents();
+    void round();
+    void end(int signalNumber);
+    void readSignals();
+    void tickTrim();
+    // Each part of the shell signs up for what it waits for; they are in src/app/, one file each.
+    Loop loop_;
+    void watchSecurity();
+    void watchDevices();
+    void watchDay();
+    void watchModes();
+    void watchLook();
+    void watchMusic();
+    void watchPopups();
+    void watchDesktop();
+    void watchCapture();
+    void watchRest();
+    void watchGreeter();
+    // The bars, the control centre and the rest once the parts have had their turns, however many of them ask for it.
+    void redrawSoon() { redraw_ = true; }
+    void redrawIfAsked();
+    bool redraw_ = false;
+    // The monitor with the focus, or else the first; nullptr without any.
+    Output* focusedOutput() const;
+    Output* outputOrFirst(const std::string& name) const;
     void redrawAll();
     // Every open surface, for when the colours change.
     void redrawEverything();
@@ -360,6 +384,7 @@ private:
     std::chrono::steady_clock::time_point fadeStart_{};
     void showSong();
     void tickSettings();
+    void tickPopups();
     void tickDesktop();
     int desktopWait() const;
     void arrangeDesk();
@@ -369,6 +394,7 @@ private:
     void finishOverview();
     void finishCaptureFreeze();
     void tickCapture();
+    void tickWindowPictures();
     int captureWait() const;
     void startRecording(const CaptureOverlay::Request& request, const std::string& output);
     void tickRecorder();
@@ -438,6 +464,7 @@ private:
     std::unique_ptr<ArtLoader> art_;
     std::unique_ptr<Media> media_;  // uses art_, so declared after it
     Cava cava_;
+    bool levelsCame_ = false;  // from it, in this round
     std::unique_ptr<Audio> audio_;
     std::unique_ptr<Power> power_;
     SystemMonitor sysmon_;

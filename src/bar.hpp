@@ -1,7 +1,5 @@
 #pragma once
 
-#include <EGL/egl.h>
-
 #include <chrono>
 #include <array>
 #include <memory>
@@ -10,28 +8,21 @@
 #include <string>
 #include <vector>
 
-#include "protocols.hpp"
+#include "layer.hpp"
 #include "scene.hpp"
-#include "target.hpp"
-#include "ui.hpp"
 
 class App;
 struct Output;
 
 // The layer-shell surface on one monitor.
-class Bar : public PointerTarget {
+class Bar : public LayerWindow {
 public:
     Bar(App& app, Output& output);
-    ~Bar() override;
-    Bar(const Bar&) = delete;
-    Bar& operator=(const Bar&) = delete;
 
-    // Draw now, or after the pending frame if one is already on its way.
-    void requestRedraw();
+    void requestRedraw() override;
     // Like requestRedraw(), when only the visualizer's levels have changed.
     void levelsChanged();
 
-    wl_surface* surface() const { return surface_; }
     // Pointer events, in logical surface coordinates.
     // True if the control under the pointer changed.
     bool pointerMoved(float x, float y) override;
@@ -42,7 +33,6 @@ public:
     void pointerLeft() override;
     // Closes the open popup, if any (Escape).
     void dismiss();
-    bool overClickable() const override { return isClickable(ui_.hovered()); }
     // True while the player popup is open.
     bool popupOpen() const { return ui_.popupOpen(); }
     // The audio popup is open or opening.
@@ -57,10 +47,14 @@ public:
     }
 
 private:
-    void draw();
-    // The changed parts of the buffer when only the bars moved.
-    std::vector<EGLint> meterDamage(const std::vector<Rect>& before, int bufferWidth,
-                                    int bufferHeight) const;
+    void resized(int width, int height) override;
+    void scaleChanged() override;
+    void closed() override;
+    Scene layout(Renderer& renderer) override;
+    void laidOut() override;
+    void clickedElsewhere() override;
+    // The changed parts of the buffer when only the visualizer's bars moved.
+    std::vector<EGLint> damage() override;
     // Where along the progress bar the pointer is, 0 to 1.
     std::optional<float> seekFraction() const;
     // Where along a slider the pointer is, 0 to 1.
@@ -73,49 +67,17 @@ private:
     void syncPopup();
     // Whether a click here is outside the open popup.
     bool outsidePopup() const;
-    static void onGrabCleared(void* data, hyprland_focus_grab_v1* grab);
     void activateTray(const std::string& key);
     void toggleMenu(const std::string& key);
     // Brings the tray icons and the open menu up to date before a frame. Returns
     // the menu to draw, or nullptr.
     const TrayMenu* updateTray();
-    void setInputRegion();
-    void advanceAnimations();
-    void setScale(std::uint32_t scale120);
 
-    static void onConfigure(void* data, zwlr_layer_surface_v1* layerSurface,
-                            std::uint32_t serial, std::uint32_t width, std::uint32_t height);
-    static void onClosed(void* data, zwlr_layer_surface_v1* layerSurface);
-    static void onPreferredBufferScale(void* data, wl_surface* surface, std::int32_t factor);
-    static void onFractionalScale(void* data, wp_fractional_scale_v1* object,
-                                  std::uint32_t scale120);
-    static void onFrame(void* data, wl_callback* callback, std::uint32_t time);
-
-    App& app_;
     Output& output_;
 
-    wl_surface* surface_ = nullptr;
-    zwlr_layer_surface_v1* layerSurface_ = nullptr;
-    wp_viewport* viewport_ = nullptr;
-    wp_fractional_scale_v1* fractionalScale_ = nullptr;
-    wl_callback* frame_ = nullptr;
-
-    wl_egl_window* window_ = nullptr;
-    EGLSurface eglSurface_ = EGL_NO_SURFACE;
-
-    int width_ = 0;   // logical pixels
-    int height_ = 0;  // logical pixels
-    std::uint32_t scale120_ = 120;  // scale in 1/120ths, so 150 means 1.25x
-    bool dirty_ = false;
     bool wholeFrame_ = true;  // more than the visualizer has changed
+    std::vector<Rect> metersBefore_;
 
-    struct Point {
-        float x, y;
-    };
-
-    Interaction ui_;
-    Scene scene_;  // the frame on screen, used for hit testing
-    std::optional<Point> pointer_;
     // The tray menu the app has been told is open, and its open submenus.
     std::string shownMenu_;
     // How many rows each lyric line wraps to at its two sizes, worked out once per song.
@@ -132,8 +94,6 @@ private:
     // menu.
     std::string clickedItem_;
     bool popupShown_ = false;  // a popup was open at the last frame
-    std::chrono::steady_clock::time_point grabStart_{};  // when the focus grab was made
-    hyprland_focus_grab_v1* grab_ = nullptr;
     // The focused window as last measured, with its icon.
     std::optional<WindowItem> shownWindow_;
     std::shared_ptr<const Image> windowIcon_;
@@ -152,6 +112,4 @@ private:
     const PowerState* updatePower();
     PowerState powerView_;
     float windowTitleWidth_ = 0;
-    bool animating_ = false;
-    std::chrono::steady_clock::time_point lastFrame_;
 };

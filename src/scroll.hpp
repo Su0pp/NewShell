@@ -48,9 +48,8 @@ public:
     void pointerButton(bool pressed) override;
 
 protected:
-    bool advance(float seconds) override;
     Scene layout(Renderer& renderer) override;
-    void drawn() override;
+    void laidOut() override;
 
 private:
     using Clock = std::chrono::steady_clock;

@@ -1,82 +1,45 @@
 #include "lock.hpp"
 
-#include <wayland-egl.h>
-
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <ctime>
-#include <stdexcept>
 
 #include "app.hpp"
 #include "settings.hpp"
 #include "system.hpp"
+#include "window.hpp"
 
 using namespace std::chrono_literals;
 
 // ---- One monitor's surface ----------------------------------------------------
 
-class Lock::Surface : public PointerTarget {
+class Lock::Surface : public Window {
 public:
-    Surface(Lock& lock, wl_output* output, std::string name) : lock_(lock), output_(output), name_(std::move(name)) {
-        App& app = lock_.app_;
-        static const wl_surface_listener surfaceListener = {
-            .enter = [](void*, wl_surface*, wl_output*) {},
-            .leave = [](void*, wl_surface*, wl_output*) {},
-            .preferred_buffer_scale = onPreferredBufferScale,
-            .preferred_buffer_transform = [](void*, wl_surface*, std::uint32_t) {},
+    Surface(Lock& lock, wl_output* output, std::string name)
+        : Window(lock.app_), lock_(lock), output_(output), name_(std::move(name)) {
+        static const ext_session_lock_surface_v1_listener listener = {
+            .configure =
+                [](void* data, ext_session_lock_surface_v1* lockSurface, std::uint32_t serial, std::uint32_t width, std::uint32_t height) {
+                    ext_session_lock_surface_v1_ack_configure(lockSurface, serial);
+                    static_cast<Surface*>(data)->configured(static_cast<int>(width), static_cast<int>(height));
+                },
         };
-        static const ext_session_lock_surface_v1_listener lockListener = {.configure = onConfigure};
-        static const wp_fractional_scale_v1_listener fractionalListener = {.preferred_scale = onFractionalScale};
-
-        surface_ = wl_compositor_create_surface(app.compositor());
-        wl_surface_add_listener(surface_, &surfaceListener, this);
-        if (app.viewporter()) {
-            viewport_ = wp_viewporter_get_viewport(app.viewporter(), surface_);
-            if (app.fractionalScaleManager()) {
-                fractionalScale_ = wp_fractional_scale_manager_v1_get_fractional_scale(app.fractionalScaleManager(), surface_);
-                wp_fractional_scale_v1_add_listener(fractionalScale_, &fractionalListener, this);
-            }
-        }
+        present_.setTarget(1.0f);
         lockSurface_ = ext_session_lock_v1_get_lock_surface(lock_.lock_, surface_, output_);
-        ext_session_lock_surface_v1_add_listener(lockSurface_, &lockListener, this);
+        ext_session_lock_surface_v1_add_listener(lockSurface_, &listener, this);
         // No commit yet: the first one carries the buffer, after the configure.
     }
 
     ~Surface() override {
-        if (frame_) wl_callback_destroy(frame_);
-        if (eglSurface_ != EGL_NO_SURFACE) lock_.app_.egl().destroySurface(eglSurface_);
-        if (window_) wl_egl_window_destroy(window_);
+        release();
         if (lockSurface_) ext_session_lock_surface_v1_destroy(lockSurface_);
-        if (fractionalScale_) wp_fractional_scale_v1_destroy(fractionalScale_);
-        if (viewport_) wp_viewport_destroy(viewport_);
-        if (surface_) wl_surface_destroy(surface_);
     }
 
-    wl_surface* surface() const { return surface_; }
     wl_output* output() const { return output_; }
-    const std::string& name() const { return name_; }
-    float shapeWidth() const { return static_cast<float>(width_); }
-    bool animating() const { return animating_; }
 
-    void requestRedraw() {
-        if (!configured_) return;
-        if (frame_) {
-            dirty_ = true;
-        } else {
-            draw();
-        }
-    }
-
-    bool pointerMoved(float x, float y) override {
-        const Control control = scene_.controlAt(x, y);
-        if (control == ui_.hovered()) return false;
-        ui_.hover(control);
-        requestRedraw();
-        return true;
-    }
     void pointerButton(bool pressed) override {
         if (pressed) {
             ui_.press();
@@ -85,100 +48,44 @@ public:
         }
         requestRedraw();
     }
-    void pointerSecondary() override {}
-    void pointerMiddle() override {}
-    void pointerScrolled(int) override {}
-    void pointerLeft() override {
-        ui_.leave();
-        requestRedraw();
-    }
-    bool overClickable() const override { return isClickable(ui_.hovered()); }
 
 private:
-    void draw() {
-        if (width_ <= 0 || height_ <= 0) return;
-        App& app = lock_.app_;
-        const int bufferWidth = static_cast<int>((std::int64_t{width_} * scale120_ + 60) / 120);
-        const int bufferHeight = static_cast<int>((std::int64_t{height_} * scale120_ + 60) / 120);
-        if (viewport_) {
-            wp_viewport_set_destination(viewport_, width_, height_);
-        } else {
-            wl_surface_set_buffer_scale(surface_, static_cast<int>(scale120_ / 120));
-        }
-        if (!window_) {
-            window_ = wl_egl_window_create(surface_, bufferWidth, bufferHeight);
-            if (!window_) throw std::runtime_error("wl_egl_window_create failed");
-            eglSurface_ = app.egl().createSurface(window_);
-        } else {
-            wl_egl_window_resize(window_, bufferWidth, bufferHeight, 0, 0);
-        }
-        app.egl().makeCurrent(eglSurface_);
+    void advance(float seconds) override {
+        present_.step(seconds);
+        for (Spring& button : arm_) button.step(seconds);
+        if (seconds > 0) lock_.stepShake(std::chrono::steady_clock::now());
+        if (backdrop_) fade_ = std::min(1.0f, fade_ + seconds / 0.7f);
+    }
 
-        static const wl_callback_listener frameListener = {.done = onFrame};
-        if (frame_) wl_callback_destroy(frame_);
-        frame_ = wl_surface_frame(surface_);
-        wl_callback_add_listener(frame_, &frameListener, this);
-        dirty_ = false;
-
-        const auto now = std::chrono::steady_clock::now();
-        float seconds = 0;
-        if (animating_) {
-            const float elapsed = std::chrono::duration<float>(now - lastFrame_).count();
-            seconds = std::min(elapsed, 0.05f) * theme::motionSpeed;
-            ui_.advance(seconds);
-            present_.step(seconds);
-            lock_.stepShake(now);
-            if (backdrop_) fade_ = std::min(1.0f, fade_ + seconds / 0.7f);
-        }
-        lastFrame_ = now;
+    Scene layout(Renderer&) override {
         if (!backdrop_) {
             if (const std::string path = wallpaperPath(); !path.empty())
-                backdrop_ = app.backdrops().get(path, width_, height_);
+                backdrop_ = app_.backdrops().get(path, width_, height_);
         }
-
         // A session button waits 3.5 seconds for its confirming click.
-        if (!lock_.armed_.empty() && now - lock_.armedAt_ > 3500ms) lock_.armed_.clear();
+        if (!lock_.armed_.empty() && std::chrono::steady_clock::now() - lock_.armedAt_ > 3500ms) lock_.armed_.clear();
         static const char* const buttons[3] = {"logout", "reboot", "poweroff"};
-        for (int i = 0; i < 3; ++i) {
-            arm_[static_cast<std::size_t>(i)].setTarget(lock_.armed_ == buttons[i] ? 1.0f : 0.0f);
-            arm_[static_cast<std::size_t>(i)].step(seconds);
-        }
+        for (std::size_t i = 0; i < 3; ++i) arm_[i].setTarget(lock_.armed_ == buttons[i] ? 1.0f : 0.0f);
         LockState state = lock_.stateFor(*this);
-        for (int i = 0; i < 3; ++i) state.armed[static_cast<std::size_t>(i)] = arm_[static_cast<std::size_t>(i)].value();
-        ui_.setPlaying(state.media.available && state.media.playing);
+        for (std::size_t i = 0; i < 3; ++i) state.armed[i] = arm_[i].value();
+        playing_ = state.media.available && state.media.playing;
+        ui_.setPlaying(playing_);
         if (state.lyricsOn) ui_.setLyricIndex(static_cast<float>(state.lyrics.index), state.lyrics.lines->id);
-        scene_ = layoutLock(static_cast<float>(width_), static_cast<float>(height_), state, ui_);
-        // The wave in the progress line moves while the music plays.
-        animating_ = ui_.moving() || !present_.resting() || (backdrop_ && fade_ < 1.0f) ||
-                     !lock_.shake_.resting() || (state.media.available && state.media.playing) ||
-                     !lock_.armed_.empty() ||
-                     !std::ranges::all_of(arm_, [](const Spring& spring) { return spring.resting(); });
+        return layoutLock(static_cast<float>(width_), static_cast<float>(height_), state, ui_);
+    }
 
-        Renderer& renderer = app.renderer();
-        renderer.begin(width_, height_, bufferWidth, bufferHeight);
+    bool moving() const override {
+        // The wave in the progress line moves while the music plays.
+        return playing_ || !present_.resting() || (backdrop_ && fade_ < 1.0f) || !lock_.shake_.resting() || !lock_.armed_.empty() ||
+               !std::ranges::all_of(arm_, [](const Spring& spring) { return spring.resting(); });
+    }
+
+    void underlay(Renderer& renderer) override {
         const Rect full{0, 0, static_cast<float>(width_), static_cast<float>(height_)};
         renderer.roundedRect(full, 0.0f, theme::surface);
         if (backdrop_) renderer.picture(full, 0.0f, *backdrop_, std::min(1.0f, fade_));
         // Keeps the clock and the card readable over any picture.
         renderer.roundedRect(full, 0.0f, theme::Color{theme::surface.r, theme::surface.g, theme::surface.b, 0.45f});
-        for (const Shape& shape : scene_.shapes) renderer.roundedRect(shape.rect, shape.radii, shape.color);
-        for (const Wave& w : scene_.waves)
-            renderer.wave(w.x, w.y, w.width, w.amplitude, w.wavelength, w.phase, w.thickness, w.color);
-        for (const Picture& picture : scene_.pictures)
-            renderer.picture(picture.rect, picture.radius, *picture.image, picture.opacity, picture.fill);
-        for (const Label& label : scene_.labels)
-            renderer.text(label.box, label.text, label.style, label.opacity, label.alignLeft);
-        for (const Layer* layer : {&scene_.status, &scene_.deviceList, &scene_.top}) {
-            for (const Shape& shape : layer->shapes) renderer.roundedRect(shape.rect, shape.radii, shape.color);
-            for (const Wave& w : layer->waves)
-                renderer.wave(w.x, w.y, w.width, w.amplitude, w.wavelength, w.phase, w.thickness, w.color);
-            for (const Picture& picture : layer->pictures)
-                renderer.picture(picture.rect, picture.radius, *picture.image, picture.opacity, picture.fill);
-            for (const Label& label : layer->labels)
-                renderer.text(label.box, label.text, label.style, label.opacity, label.alignLeft);
-        }
-        app.egl().swap(eglSurface_, {});
-        dirty_ = animating_;
     }
 
     // The wallpaper this monitor shows; asked once.
@@ -191,63 +98,14 @@ private:
         return path_;
     }
 
-    void setScale(std::uint32_t scale120) {
-        if (scale120 == 0 || scale120 == scale120_) return;
-        scale120_ = scale120;
-        requestRedraw();
-    }
-
-    static void onConfigure(void* data, ext_session_lock_surface_v1* lockSurface, std::uint32_t serial,
-                            std::uint32_t width, std::uint32_t height) {
-        auto& self = *static_cast<Surface*>(data);
-        ext_session_lock_surface_v1_ack_configure(lockSurface, serial);
-        self.width_ = static_cast<int>(width);
-        self.height_ = static_cast<int>(height);
-        self.configured_ = true;
-        self.animating_ = true;
-        self.lastFrame_ = std::chrono::steady_clock::now();
-        self.present_.setTarget(1.0f);
-        self.draw();
-    }
-    static void onPreferredBufferScale(void* data, wl_surface*, std::int32_t factor) {
-        auto& self = *static_cast<Surface*>(data);
-        if (!self.fractionalScale_) self.setScale(static_cast<std::uint32_t>(std::max(factor, 1)) * 120);
-    }
-    static void onFractionalScale(void* data, wp_fractional_scale_v1*, std::uint32_t scale120) {
-        static_cast<Surface*>(data)->setScale(scale120);
-    }
-    static void onFrame(void* data, wl_callback* callback, std::uint32_t) {
-        auto& self = *static_cast<Surface*>(data);
-        wl_callback_destroy(callback);
-        self.frame_ = nullptr;
-        if (self.dirty_) self.draw();
-    }
-
-    friend class Lock;
-
     Lock& lock_;
     wl_output* output_;
     std::string name_;
-    wl_surface* surface_ = nullptr;
     ext_session_lock_surface_v1* lockSurface_ = nullptr;
-    wp_viewport* viewport_ = nullptr;
-    wp_fractional_scale_v1* fractionalScale_ = nullptr;
-    wl_callback* frame_ = nullptr;
-    wl_egl_window* window_ = nullptr;
-    EGLSurface eglSurface_ = EGL_NO_SURFACE;
 
-    int width_ = 0;
-    int height_ = 0;
-    std::uint32_t scale120_ = 120;
-    bool configured_ = false;
-    bool dirty_ = false;
-    bool animating_ = false;
-    std::chrono::steady_clock::time_point lastFrame_;
-
-    Interaction ui_;
-    Scene scene_;
     Spring present_{theme::springSpatial};
     std::array<Spring, 3> arm_{Spring{theme::springSpatial}, Spring{theme::springSpatial}, Spring{theme::springSpatial}};
+    bool playing_ = false;
     float fade_ = 0;
     bool asked_ = false;
     std::string path_;
