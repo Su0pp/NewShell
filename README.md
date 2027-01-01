@@ -715,7 +715,7 @@ Coming from **shell-new**, the old name: its folders are moved to the `newshell`
 | `src/agenda.*`, `src/ical.*`, `src/when.*` | calendars: fetching and reminders, iCalendar files, and events written as text |
 | `src/host.*`, `src/window.*`, `src/layer.*` | what a program with windows is made of, and every surface: its scale, its frames and the control under the pointer |
 | `src/dock.*`, `src/desk*.*`, `src/menu.*` | the dock, the desktop and their menus |
-| `src/scene.hpp`, `src/scene/` | what each surface shows and where: one file for each, `builder.*` with what they share, and `layout.*`, the rows and columns the control centre is made of |
+| `src/scene.hpp`, `src/scene/` | what each surface shows and where: one file for each, `builder.*` with what they share, and `layout.*`, the rows and columns the control centre, the notifications and two of the bar's popups are made of |
 | `src/renderer.*`, `src/text.*`, `src/egl.*` | OpenGL drawing and text |
 | `src/spring.*`, `src/ui.*`, `src/theme.hpp` | motion and the visual theme |
 | `src/wm.*`, `src/hyprland.*`, `src/niri.*` | compositor IPC |

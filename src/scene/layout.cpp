@@ -55,7 +55,7 @@ void Box::fit(float height) {
 }
 
 void Box::place(const Rect& at) const {
-    if (gone_) return;
+    if (gone_ || (seen_ && !seen_(at))) return;
     if (draw_) draw_(at);
     const Rect room{at.x + left_, at.y + top_, std::max(0.0f, at.width - left_ - right_), std::max(0.0f, at.height - top_ - bottom_)};
     // Across, a box without a size of its own fills its place.
@@ -107,7 +107,7 @@ void Box::place(const Rect& at) const {
     if (after_) after_();
 }
 
-int placeList(std::vector<Box> rows, const Rect& area, float gap, int scrolled) {
+int placeList(std::vector<Box> rows, const Rect& area, float gap, int scrolled, int least) {
     if (rows.empty()) return 0;
     for (Box& box : rows) box.fit(area.height);
     const int count = static_cast<int>(rows.size());
@@ -121,7 +121,9 @@ int placeList(std::vector<Box> rows, const Rect& area, float gap, int scrolled) 
     float y = area.y;
     for (int i = first; i < count; ++i) {
         const Box& box = rows[static_cast<std::size_t>(i)];
-        if (i > first && y - area.y + box.height() > area.height) break;
+        const auto fits = [&](float bottom) { return bottom - area.y <= area.height + 0.01f; };
+        if (i >= first + least && !fits(y + box.height())) break;
+        if (box.leading() && i + 1 < count && !fits(y + box.height() + gap + rows[static_cast<std::size_t>(i) + 1].height())) break;
         box.place({area.x, y, area.width, box.height()});
         y += box.height() + gap;
     }

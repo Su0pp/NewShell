@@ -50,6 +50,10 @@ struct Box {
     Box& leaves(int order) & { order_ = order; return *this; }
     // A row that leaves out those at its end which do not fit, instead of running over.
     Box& clipped() & { clipped_ = true; return *this; }
+    // In a list: it belongs to the row after it, and is not shown as the last one.
+    Box& leads() & { leads_ = true; return *this; }
+    // Asked when its place is known: if the answer is no, neither it nor what is inside is drawn.
+    Box& seen(std::function<bool(const Rect&)> ask) & { seen_ = std::move(ask); return *this; }
     // What is drawn under what is inside, and something to do once all of that is drawn.
     Box& drawn(Draw how) & { draw_ = std::move(how); return *this; }
     Box& then(std::function<void()> what) & { after_ = std::move(what); return *this; }
@@ -65,6 +69,8 @@ struct Box {
     Box&& side(Side where) && { return std::move(side(where)); }
     Box&& leaves(int order) && { return std::move(leaves(order)); }
     Box&& clipped() && { return std::move(clipped()); }
+    Box&& leads() && { return std::move(leads()); }
+    Box&& seen(std::function<bool(const Rect&)> ask) && { return std::move(seen(std::move(ask))); }
     Box&& drawn(Draw how) && { return std::move(drawn(std::move(how))); }
     Box&& then(std::function<void()> what) && { return std::move(then(std::move(what))); }
 
@@ -74,6 +80,7 @@ struct Box {
     float width() const { return naturalWidth_; }
     float height() const { return naturalHeight_; }
     bool left() const { return gone_; }
+    bool leading() const { return leads_; }
 
     // Draws it there. After fit().
     void place(const Rect& at) const;
@@ -85,12 +92,13 @@ private:
 
     Draw draw_;
     std::function<void()> after_;
+    std::function<bool(const Rect&)> seen_;
     std::optional<float> width_, height_;
     float grow_ = 0, gap_ = 0;
     float top_ = 0, right_ = 0, bottom_ = 0, left_ = 0;
     Side side_ = Side::Middle;
     int order_ = 0;
-    bool clipped_ = false, gone_ = false;
+    bool clipped_ = false, leads_ = false, gone_ = false;
     float naturalWidth_ = 0, naturalHeight_ = 0;
 };
 
@@ -129,7 +137,8 @@ std::optional<Box> when(bool wanted, Make make) {
 }
 
 // A list that scrolls by whole rows. It is made when its height is known, shows its rows from `scrolled` on, and returns how
-// many can be scrolled past: the last one that has everything after it in view.
-int placeList(std::vector<Box> rows, const Rect& area, float gap, int scrolled);
+// many can be scrolled past: the last one that has everything after it in view. `least` is how many rows it shows even if they
+// do not fit: none, or the first.
+int placeList(std::vector<Box> rows, const Rect& area, float gap, int scrolled, int least = 1);
 
 }  // namespace drawing

@@ -437,6 +437,22 @@ void boxes() {
     CHECK(list(9) == 2);
     CHECK(drawn == "c 0 100 5 30; d 0 132 5 10; ");
     CHECK(placeList({}, {0, 0, 5, 45}, 2, 3) == 0);
+    // A heading goes with the row after it, and a first row that does not fit shows only when it has to.
+    const auto headed = [&](float room, int least) {
+        drawn.clear();
+        std::vector<Box> rows;
+        rows.push_back(note("a").tall(10));
+        rows.push_back(note("head").tall(10).leads());
+        rows.push_back(note("b").tall(20));
+        placeList(std::move(rows), {0, 0, 5, room}, 0, 0, least);
+        return drawn;
+    };
+    CHECK(headed(40, 1) == "a 0 0 5 10; head 0 10 5 10; b 0 20 5 20; ");
+    CHECK(headed(8, 1) == "a 0 0 5 10; ");
+    CHECK(headed(25, 1) == "a 0 0 5 10; ");
+    CHECK(headed(8, 0).empty());
+    // What is not to be seen keeps its place, and nothing inside it is drawn.
+    CHECK(put(column(column(note("a").tall(10)).seen([](const Rect&) { return false; }), note("b").tall(10)), {0, 0, 9, 90}) == "b 0 10 9 10; ");
 }
 
 }  // namespace

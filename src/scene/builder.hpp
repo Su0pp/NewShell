@@ -74,13 +74,6 @@ TextStyle iconSized(theme::Color color, float size);
 // The colour at a share of its opacity.
 theme::Color faded(theme::Color color, float opacity);
 
-// The audio popup's app card with room for a number of rows, which need not be
-// whole while it grows. An empty list is a line of text.
-float appsHeight(float rows);
-
-// Its three cards, top to bottom.
-float cardStack(float rows);
-
 // A glyph for what BlueZ says a device is.
 const char* bluetoothGlyph(const std::string& kind);
 
@@ -88,14 +81,6 @@ const char* volumeGlyph(float level, bool muted);
 
 // The battery glyphs of the Material Design icons: outline when empty, then 10 to 90 and full.
 std::string batteryGlyph(int percent, bool charging);
-
-inline constexpr float powerCard = 118;
-inline constexpr float deviceRow = 30;
-inline constexpr std::size_t deviceRowsMax = 6;
-float devicesHeight(const PowerState& p);
-
-inline constexpr float powerProfiles = 92;
-float powerBodyHeight(const PowerState& p);
 
 // The first bytes that make up one character.
 std::string initial(const std::string& text);
@@ -203,16 +188,10 @@ struct Builder {
     void recording(float fullWidth);
     void privacy(float fullWidth);
     float statusPillWidth() const;
-    void powerCards(const Rect& shown, float open, const PowerState& power);
     void trayIcons(float left);
     void trayMenu(const Rect& shown, float open);
     void menuEntry(const TrayEntry& entry, const Rect& row, bool leading, float alpha);
-    void audioCards(const Rect& shown, float open);
-    void deviceCard(const Rect& card, AudioTarget::Kind kind, float alpha, Rect& button);
-    void appsCard(const Rect& card, float alpha);
     void deviceList(const Rect& button, float opacity);
-    void muteButton(const Control& control, const Rect& rect, bool muted, const char* glyph,
-                    bool enabled, float alpha);
     void slider(const Rect& area, float level, bool muted, const Control& control,
                 theme::Color active, theme::Color rest, float thickness, float alpha,
                 bool enabled);

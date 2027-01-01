@@ -2,8 +2,7 @@
 
 // The control centre: sizes, icons, and the HubBuilder that lays out its panel and the notifications' cards.
 
-#include "builder.hpp"
-#include "layout.hpp"
+#include "widgets.hpp"
 
 namespace drawing {
 
@@ -26,18 +25,19 @@ const char* phoneGlyph(const std::string& kind);
 
 std::string phoneStatus(const PhoneDevice& device);
 
-struct HubBuilder {
+struct HubBuilder : Widgets {
     const HubState& hub;
     BarState dummy;
-    Builder b;
+    Builder own;
     float originX;
     float originY = 8;
     float height;  // of the panel itself
 
     HubBuilder(const HubState& state, const Interaction& ui, float surfaceHeight)
-        : hub(state),
+        : Widgets(own),
+          hub(state),
           dummy(makeDummy(state)),
-          b{dummy, ui, surfaceHeight, {}},
+          own{dummy, ui, surfaceHeight, {}},
           originX(lerp(hubSurfaceWidth, 12, state.slide)),
           height(surfaceHeight - 16) {}
 
@@ -55,45 +55,16 @@ struct HubBuilder {
         return b.place({originX + x + dx, originY + y, w, h});
     }
 
-    void shape(const Rect& r, const Radii& radii, theme::Color color) {
-        b.shapeOnScreen(r, radii, color);
-    }
-    void label(const Rect& r, const std::string& content, const TextStyle& style, float alpha,
-               bool left = false) {
-        b.label(r, content, style, alpha, left);
-    }
-    // A button; it takes input only once its page is mostly there.
-    void button(const Control& control, const Rect& r, const Radii& radii, theme::Color color,
-                theme::Color content, float alpha) {
-        if (alpha > 0.5f) {
-            b.buttonOnScreen(control, r, radii, faded(color, alpha), content);
-        } else {
-            shape(r, radii, faded(color, alpha));
-        }
-    }
     void layerTo(Layer* layer) { b.layer = layer; }
 
     void build();
 
     // ---- The page that is being drawn ----
     // While the panel changes page there are two, each faded and shifted by its own amount.
-    float alpha = 1, shift = 0;
+    float shift = 0;
     void page(Box content, float shown, float dx);
 
     // ---- What the pages are made of ----
-    // A line of text, and an icon in the middle of its place. `strength` is out of the page's.
-    Box words(std::string content, const TextStyle& style, float strength = 1, bool left = true);
-    Box glyph(const char* icon, float size, theme::Color color, float strength = 1);
-    // A shape under what is in the box.
-    Box filled(Box box, float radius, theme::Color color);
-    // The same, as something to click. `resting` is its radius while it is not pressed.
-    Box pressed(Box box, const Control& control, float resting, theme::Color color, theme::Color ink, bool enabled = true);
-    // A round button with an icon, and one with words.
-    Box roundButton(const Control& control, float size, const char* icon, float iconSize, theme::Color color, theme::Color ink, bool enabled = true,
-                    std::optional<float> resting = {});
-    Box chip(const Control& control, const std::string& content, float width, float height, theme::Color color, theme::Color ink, int weight);
-    // An icon, a name over a line of detail, and what stands at the right.
-    Box entry(Box icon, float iconGap, Box name, Box detail, float top, float between, std::optional<Box> right, float rightGap);
     // The head of every page but the main one: the way back, what the page is, and its buttons.
     Box pageHead(const std::string& title, const std::string& subtitle, std::vector<Box> buttons);
     // What a page shows when it has nothing to list.
@@ -124,10 +95,10 @@ struct HubBuilder {
     void powerMenu();
 
     // ---- Notifications, which the toasts share (notes.cpp) ----
-    void notifications(float y, float alpha, float dx);
-    void silencedList(float top, float alpha, float dx);
-    float noteCard(float y, const NotificationView& note, bool toast, bool interactive,
-                   bool muted, float alpha, float dx);
+    Box notifications();
+    Box noteHeading(const std::string& app, std::size_t count);
+    Box noteCard(const NotificationView& note, bool toast, bool interactive, bool muted);
+    Box silencedRow(const std::string& app);
     void toastStack(const ToastState& toasts);
 };
 

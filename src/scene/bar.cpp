@@ -1,5 +1,5 @@
 // The bar: workspaces, the window, the middle pill and the pills at the right.
-#include "builder.hpp"
+#include "popups.hpp"
 
 using namespace drawing;
 
@@ -249,7 +249,11 @@ void Builder::status(float fullWidth) {
     const float open = clamp01(audioSpring);
     const float menuOpen = clamp01(traySpring);
     const float controlOpen = clamp01(ui.hubOpen());  // only colours the hub button
-    const float audioFull = barHeight + 4 + cardStack(ui.appRows()) + 8;
+    // The cards are made once: to know how far the panel grows, and then to be drawn in it.
+    PopupCards cards(*this);
+    Box sound, charge;
+    if (audioSpring != 0) (sound = cards.volume()).fit(surfaceHeight);
+    const float audioFull = barHeight + 4 + sound.height() + 8;
     const float menuFull = barHeight + 4 + ui.menuHeight() + 8;
     // Many tray icons can make the closed pill wider than a popup.
     const float audioRoom = std::max(audioWidth, closed) - closed;
@@ -258,8 +262,8 @@ void Builder::status(float fullWidth) {
     const PowerState* power = state.power;
     const float powerSpring = power ? ui.powerPopup() : 0.0f;
     const float powerOpen = clamp01(powerSpring);
-    const float powerBody = power ? powerBodyHeight(*power) : 0.0f;
-    const float powerFull = barHeight + 4 + powerBody + 8;
+    if (powerSpring != 0) (charge = cards.battery(*power)).fit(surfaceHeight);
+    const float powerFull = barHeight + 4 + charge.height() + 8;
     const float powerRoom = std::max(powerWidth, closed) - closed;
     const float width = closed + audioSpring * audioRoom + traySpring * menuRoom + powerSpring * powerRoom;
     const float height = barHeight + audioSpring * (audioFull - barHeight) +
@@ -351,7 +355,11 @@ void Builder::status(float fullWidth) {
             label(place({panel.x + 20, itemTop, 60, item}), "Sound",
                   text(theme::weightBold, theme::onSurface, theme::textLg), heading, true);
         }
-        audioCards(shown, open);
+        cards.place(sound, shown, open);
+        // The list of devices hangs from a button of a card, so that has to show first.
+        const Rect& menu = ui.devices() == Interaction::Devices::Input ? cards.inputMenu : cards.outputMenu;
+        const float list = clamp01(ui.deviceList()) * clamp01((open - 0.55f) / 0.35f);
+        if (list > 0 && ui.devices() != Interaction::Devices::None && menu.width > 0) deviceList(menu, list);
     }
     if (menuOpen > 0) trayMenu(shown, menuOpen);
     if (powerOpen > 0 && power) {
@@ -360,7 +368,7 @@ void Builder::status(float fullWidth) {
             label(place({panel.x + 20, itemTop, 100, item}), "Battery",
                   text(theme::weightBold, theme::onSurface, theme::textLg), heading, true);
         }
-        powerCards(shown, powerOpen, *power);
+        cards.place(charge, shown, powerOpen);
     }
     layer = nullptr;
 }

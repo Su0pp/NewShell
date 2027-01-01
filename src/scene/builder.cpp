@@ -15,17 +15,6 @@ theme::Color faded(theme::Color color, float opacity) {
     return color;
 }
 
-float appsHeight(float rows) {
-    const float body = rows < 1 ? lerp(theme::audioEmptyRow, theme::audioAppRow,
-                                       std::max(0.0f, rows))
-                                : rows * theme::audioAppRow;
-    return theme::audioAppsFrame + body;
-}
-
-float cardStack(float rows) {
-    return 2 * (cardHeight + theme::audioGap) + appsHeight(rows);
-}
-
 const char* bluetoothGlyph(const std::string& kind) {
     if (kind.starts_with("audio-headphones") || kind.starts_with("audio-headset"))
         return theme::glyphHeadphones;
@@ -56,24 +45,6 @@ std::string batteryGlyph(int percent, bool charging) {
     const int step = std::clamp(static_cast<int>(std::lround(percent / 10.0)), 0, 10);
     if (charging) return encode(0xF0084);
     return encode(step == 0 ? 0xF008E : 0xF0079 + static_cast<char32_t>(step >= 10 ? 0 : step));
-}
-
-float devicesHeight(const PowerState& p) {
-    if (p.devices.empty()) return 0;
-    return 34 + static_cast<float>(std::min(p.devices.size(), deviceRowsMax)) * deviceRow + 6;
-}
-
-float powerBodyHeight(const PowerState& p) {
-    float height = 0;
-    const auto add = [&](float tall) {
-        if (tall <= 0) return;
-        if (height > 0) height += theme::audioGap;
-        height += tall;
-    };
-    if (p.available) add(powerCard);
-    add(devicesHeight(p));
-    if (p.available && p.hasProfiles) add(powerProfiles);
-    return height;
 }
 
 std::string initial(const std::string& text) {

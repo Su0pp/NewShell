@@ -77,43 +77,6 @@ void HubBuilder::page(Box content, float shown, float dx) {
 
 // ---- What the pages are made of ----
 
-Box HubBuilder::words(std::string content, const TextStyle& style, float strength, bool left) {
-    return Box([this, content = std::move(content), style, strength, left](const Rect& r) { label(r, content, style, alpha * strength, left); });
-}
-
-Box HubBuilder::glyph(const char* icon, float size, theme::Color color, float strength) {
-    return words(icon, iconSized(color, size), strength, false);
-}
-
-Box HubBuilder::filled(Box box, float radius, theme::Color color) {
-    box.drawn([this, radius, color](const Rect& r) { shape(r, radius, faded(color, alpha)); });
-    return box;
-}
-
-Box HubBuilder::pressed(Box box, const Control& control, float resting, theme::Color color, theme::Color ink, bool enabled) {
-    const float radius = b.pressedRadius(control, resting, theme::shapeSm);
-    box.drawn([this, control, radius, color, ink, enabled](const Rect& r) {
-        if (enabled) button(control, r, radius, color, ink, alpha);
-        else shape(r, radius, faded(color, alpha));
-    });
-    return box;
-}
-
-Box HubBuilder::roundButton(const Control& control, float size, const char* icon, float iconSize, theme::Color color, theme::Color ink, bool enabled,
-                            std::optional<float> resting) {
-    return pressed(stack(glyph(icon, iconSize, ink, enabled ? 1 : 0.38f)), control, resting.value_or(size / 2), color, ink, enabled).wide(size).tall(size);
-}
-
-Box HubBuilder::chip(const Control& control, const std::string& content, float width, float height, theme::Color color, theme::Color ink, int weight) {
-    return pressed(stack(words(content, text(weight, ink, theme::textSm), 1, false)), control, height / 2, color, ink).wide(width).tall(height);
-}
-
-Box HubBuilder::entry(Box icon, float iconGap, Box name, Box detail, float top, float between, std::optional<Box> right, float rightGap) {
-    Box lines = column(std::move(name).tall(20), std::move(detail)).spaced(between).padded(top, 0, 0, 0).grow();
-    if (right) lines = row(std::move(lines), std::move(*right)).spaced(rightGap).grow();
-    return row(std::move(icon), std::move(lines)).spaced(iconGap);
-}
-
 Box HubBuilder::pageHead(const std::string& title, const std::string& subtitle, std::vector<Box> buttons) {
     Box lines = column(words(title, text(theme::weightBold, theme::onSurface, 18)).tall(22),
                        words(subtitle, text(theme::weightText, theme::onSurfaceVariant, theme::textSm)).tall(16))
@@ -142,7 +105,7 @@ Box HubBuilder::mainPage() {
                   when(!hub.drives.empty(), [&] { return drivesCard().leaves(5); }),
                   when(hub.media.available, [&] { return playerCard(); }),
                   // At least their heading, and all the room there is.
-                  Box([this](const Rect& r) { notifications(r.y - originY + 6, alpha, shift); }).tall(6 + 32).grow())
+                  notifications().tall(6 + 32).grow())
         .spaced(hubGap);
 }
 
