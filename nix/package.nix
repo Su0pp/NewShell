@@ -49,6 +49,7 @@ stdenv.mkDerivation {
       ../meson_options.txt
       ../protocols
       ../src
+      ../tests
     ];
   };
 

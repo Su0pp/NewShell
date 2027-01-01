@@ -709,7 +709,8 @@ Coming from **shell-new**, the old name: its folders are moved to the `newshell`
 | `src/share.*` | what an app may see of the screen, asked by the desktop portal |
 | `src/agenda.*`, `src/ical.*`, `src/when.*` | calendars: fetching and reminders, iCalendar files, and events written as text |
 | `src/layer.*`, `src/dock.*`, `src/desk*.*`, `src/menu.*` | the dock, the desktop and their menus |
-| `src/scene.*`, `src/renderer.*`, `src/text.*`, `src/egl.*` | layout, OpenGL drawing and text |
+| `src/scene.hpp`, `src/scene/` | what each surface shows and where: one file for each, and `builder.*` with what they share |
+| `src/renderer.*`, `src/text.*`, `src/egl.*` | OpenGL drawing and text |
 | `src/spring.*`, `src/ui.*`, `src/theme.hpp` | motion and the visual theme |
 | `src/wm.*`, `src/hyprland.*`, `src/niri.*` | compositor IPC |
 | `src/media.*`, `src/tray.*`, `src/notifications.*`, `src/bluetooth.*`, `src/wifi.*`, `src/logind.*` | D-Bus services |
@@ -718,9 +719,35 @@ Coming from **shell-new**, the old name: its folders are moved to the `newshell`
 | `src/wallpapers.*`, `src/animated.*`, `src/palette.*` | wallpapers and the generated colour theme |
 | `src/capture*.*`, `src/recorder.*`, `src/dmabuf.*` | screenshots, recording and window previews |
 | `src/weather.*`, `src/sun.*`, `src/sysmon.*`, `src/power.*` | weather, sun times, system monitor, batteries |
+| `tests/` | the [tests](#tests) |
 | `src/emoji.*`, `src/emoji_data.inc`, `tools/gen-emoji.py` | the emoji picker and the script that makes its table |
 | `.github/` | the build checks on Arch Linux, Fedora and Ubuntu |
 | `protocols/` | Wayland protocol definitions not shipped in `wayland-protocols` |
+
+## Tests
+
+```sh
+meson test -C build
+```
+
+| Test | Checks |
+|---|---|
+| `scenes` | lays out every surface in about 260 states, and checks that nothing that can be clicked lies outside its surface |
+| `logic` | the calculator, events and calendars, stitching, lyrics, colours, file search, settings and backups |
+| `clicks` | uses the shell with a mouse and a keyboard in a sway without a screen, and looks at screenshots |
+
+`clicks` needs `sway`, `grim`, `wtype` and `wl-clipboard`, and is skipped without them. Set `NEWSHELL_TEST_PICTURES` to a
+folder to keep its screenshots. None of the tests touch your own settings.
+
+To see whether a change to drawing code changed anything it draws, compare what the surfaces are made of before and after:
+
+```sh
+meson compile -C build scene-tests
+./build/tests/scene-tests --dump before.txt
+# make the change and compile again
+./build/tests/scene-tests --dump after.txt
+diff before.txt after.txt
+```
 
 ## Contributing
 

@@ -36,6 +36,8 @@ jobs:
           meson compile -C build
       - name: Check
         run: bash .github/scripts/check.sh
+      - name: Test
+        run: meson test -C build scenes logic --print-errorlogs
 
   fedora:
     name: Fedora
@@ -49,7 +51,7 @@ jobs:
             'pkgconfig(wayland-client)' 'pkgconfig(wayland-egl)' 'pkgconfig(wayland-scanner)' 'pkgconfig(wayland-protocols)' \
             'pkgconfig(egl)' 'pkgconfig(glesv2)' 'pkgconfig(gbm)' 'pkgconfig(libdrm)' 'pkgconfig(pangocairo)' \
             'pkgconfig(nlohmann_json)' 'pkgconfig(libsystemd)' 'pkgconfig(libcurl)' 'pkgconfig(gdk-pixbuf-2.0)' \
-            'pkgconfig(gio-unix-2.0)' 'pkgconfig(libpulse)' 'pkgconfig(xkbcommon)'
+            'pkgconfig(gio-unix-2.0)' 'pkgconfig(libpulse)' 'pkgconfig(xkbcommon)' tzdata
       - uses: actions/checkout@v7
       - name: Build
         run: |
@@ -57,6 +59,8 @@ jobs:
           meson compile -C build
       - name: Check
         run: bash .github/scripts/check.sh
+      - name: Test
+        run: meson test -C build scenes logic --print-errorlogs
 
   ubuntu:
     name: Ubuntu 24.04
@@ -71,15 +75,25 @@ jobs:
             libwayland-dev libwayland-bin wayland-protocols libegl-dev libgles-dev libgbm-dev libdrm-dev \
             libpango1.0-dev nlohmann-json3-dev libsystemd-dev libcurl4-openssl-dev libgdk-pixbuf-2.0-dev \
             libglib2.0-dev libpulse-dev libxkbcommon-dev libpam0g-dev \
-            sway libgl1-mesa-dri libegl-mesa0 fonts-dejavu-core
+            sway grim wtype wl-clipboard dbus-daemon libgl1-mesa-dri libegl-mesa0 fonts-dejavu-core
       - name: Build
         run: |
           meson setup build --buildtype=release
           meson compile -C build
       - name: Check
         run: bash .github/scripts/check.sh
-      - name: Start the shell without a screen
-        run: bash .github/scripts/start-test.sh
+      # Here with a sway that has no screen, so the tests that click through the shell run too.
+      - name: Test
+        run: meson test -C build --print-errorlogs
+        env:
+          NEWSHELL_TEST_PICTURES: ${{ github.workspace }}/pictures
+      - name: Keep the screenshots of a failed test
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: pictures
+          path: pictures
+          if-no-files-found: ignore
 
   nix:
     name: NixOS

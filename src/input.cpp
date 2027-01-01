@@ -280,7 +280,9 @@ void Input::keyPressed(std::uint32_t key, bool pressed) {
         if (repeating_ && *repeating_ == key) stopRepeat();
         return;
     }
-    if (key == KEY_ESC) {
+    // By the layout, which may have Escape somewhere else (on Caps Lock, say). Codes are 8 higher in xkb.
+    const bool escape = xkbState_ ? xkb_state_key_get_one_sym(xkbState_, key + 8) == XKB_KEY_Escape : key == KEY_ESC;
+    if (escape) {
         app_.dismissPopups();
         return;
     }

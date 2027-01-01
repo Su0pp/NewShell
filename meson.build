@@ -1,5 +1,5 @@
 project('NewShell', ['cpp', 'c'],
-  version: '0.62.0',
+  version: '0.63.0',
   license: 'GPL-3.0-or-later',
   license_files: ['LICENSE'],
   meson_version: '>=1.1',
@@ -60,34 +60,53 @@ protocol_xml = {
   'linux-dmabuf-unstable-v1': meson.project_source_root() / 'protocols/linux-dmabuf-unstable-v1.xml',
 }
 
-protocol_sources = []
+protocol_headers = []
+protocol_code = []
 foreach name, xml : protocol_xml
-  protocol_sources += custom_target(name + '-header',
+  protocol_headers += custom_target(name + '-header',
     input: xml,
     output: name + '-client-protocol.h',
     command: [scanner, 'client-header', '@INPUT@', '@OUTPUT@'])
-  protocol_sources += custom_target(name + '-code',
+  protocol_code += custom_target(name + '-code',
     input: xml,
     output: name + '-protocol.c',
     command: [scanner, 'private-code', '@INPUT@', '@OUTPUT@'])
 endforeach
 
-executable('NewShell',
-  ['src/main.cpp', 'src/control.cpp', 'src/app.cpp', 'src/bar.cpp', 'src/egl.cpp',
-   'src/renderer.cpp', 'src/scene.cpp', 'src/text.cpp', 'src/clock.cpp',
-   'src/spring.cpp', 'src/ui.cpp', 'src/input.cpp', 'src/hyprland.cpp',
-   'src/media.cpp', 'src/art.cpp', 'src/calendar.cpp', 'src/cava.cpp', 'src/clipboard.cpp', 'src/words.cpp', 'src/weather.cpp', 'src/emoji.cpp', 'src/wm.cpp', 'src/niri.cpp', 'src/settings.cpp', 'src/audio.cpp',
-   'src/icons.cpp', 'src/tray.cpp', 'src/bluetooth.cpp', 'src/wifi.cpp',
-  'src/lyrics.cpp', 'src/system.cpp', 'src/power.cpp', 'src/sysmon.cpp', 'src/animated.cpp', 'src/backup.cpp', 'src/palette.cpp', 'src/panel.cpp', 'src/notifications.cpp', 'src/toast.cpp', 'src/songcard.cpp', 'src/wallpapers.cpp', 'src/switcher.cpp',
-   'src/auth.cpp', 'src/calc.cpp', 'src/desktop.cpp', 'src/launcher.cpp', 'src/backdrop.cpp', 'src/logind.cpp', 'src/polkit.cpp', 'src/prompt.cpp', 'src/idle.cpp', 'src/links.cpp', 'src/drives.cpp', 'src/ddc.cpp', 'src/colour.cpp', 'src/picker.cpp', 'src/lock.cpp', 'src/catcher.cpp', 'src/osd.cpp', 'src/watch.cpp', 'src/sun.cpp', 'src/capture.cpp', 'src/dmabuf.cpp', 'src/capture_overlay.cpp', 'src/recorder.cpp', 'src/overview.cpp', 'src/gamehold.cpp', 'src/displays.cpp', 'src/settings_window.cpp', 'src/settings_page.cpp',
-   'src/steamicons.cpp', 'src/share.cpp', 'src/greeter.cpp', 'src/greeter_setup.cpp', 'src/ical.cpp', 'src/when.cpp', 'src/agenda.cpp', 'src/resting.cpp', 'src/layer.cpp', 'src/menu.cpp', 'src/dock.cpp', 'src/deskfiles.cpp', 'src/desk.cpp', 'src/files.cpp', 'src/camera.cpp', 'src/phone.cpp', 'src/stitch.cpp', 'src/scroll.cpp'],
-  protocol_sources,
-  dependencies: [wayland_client, wayland_egl, egl, gles, pangocairo, json, systemd, curl, pixbuf, gio,
-                 threads, pulse, xkbcommon, pam_dep, gbm, drm],
-  install: true)
+# Everything but main() is a library of its own, so that the tests can use it too.
+sources = files(
+  'src/scene/bar.cpp', 'src/scene/bar_popups.cpp', 'src/scene/builder.cpp', 'src/scene/calendar.cpp', 'src/scene/capture.cpp',
+  'src/scene/controls.cpp', 'src/scene/covers.cpp', 'src/scene/hub.cpp', 'src/scene/hub_pages.cpp', 'src/scene/launcher.cpp',
+  'src/scene/lock.cpp', 'src/scene/notes.cpp', 'src/scene/osd.cpp', 'src/scene/overview.cpp', 'src/scene/picker.cpp',
+  'src/scene/player.cpp', 'src/scene/prompt.cpp', 'src/scene/song.cpp', 'src/scene/switcher.cpp',
+  'src/agenda.cpp', 'src/animated.cpp', 'src/app.cpp', 'src/art.cpp', 'src/audio.cpp', 'src/auth.cpp', 'src/backdrop.cpp',
+  'src/backup.cpp', 'src/bar.cpp', 'src/bluetooth.cpp', 'src/calc.cpp', 'src/calendar.cpp', 'src/camera.cpp',
+  'src/capture.cpp', 'src/capture_overlay.cpp', 'src/catcher.cpp', 'src/cava.cpp', 'src/clipboard.cpp', 'src/clock.cpp',
+  'src/colour.cpp', 'src/control.cpp', 'src/ddc.cpp', 'src/desk.cpp', 'src/deskfiles.cpp', 'src/desktop.cpp',
+  'src/displays.cpp', 'src/dmabuf.cpp', 'src/dock.cpp', 'src/drives.cpp', 'src/egl.cpp', 'src/emoji.cpp', 'src/files.cpp',
+  'src/gamehold.cpp', 'src/greeter.cpp', 'src/greeter_setup.cpp', 'src/hyprland.cpp', 'src/ical.cpp', 'src/icons.cpp',
+  'src/idle.cpp', 'src/input.cpp', 'src/launcher.cpp', 'src/layer.cpp', 'src/links.cpp', 'src/lock.cpp', 'src/logind.cpp',
+  'src/lyrics.cpp', 'src/media.cpp', 'src/menu.cpp', 'src/niri.cpp', 'src/notifications.cpp', 'src/osd.cpp',
+  'src/overview.cpp', 'src/palette.cpp', 'src/panel.cpp', 'src/phone.cpp', 'src/picker.cpp', 'src/polkit.cpp',
+  'src/power.cpp', 'src/prompt.cpp', 'src/recorder.cpp', 'src/renderer.cpp', 'src/resting.cpp', 'src/scroll.cpp',
+  'src/settings.cpp', 'src/settings_page.cpp', 'src/settings_window.cpp', 'src/share.cpp', 'src/songcard.cpp',
+  'src/spring.cpp', 'src/steamicons.cpp', 'src/stitch.cpp', 'src/sun.cpp', 'src/switcher.cpp', 'src/sysmon.cpp',
+  'src/system.cpp', 'src/text.cpp', 'src/toast.cpp', 'src/tray.cpp', 'src/ui.cpp', 'src/wallpapers.cpp', 'src/watch.cpp',
+  'src/weather.cpp', 'src/when.cpp', 'src/wifi.cpp', 'src/wm.cpp', 'src/words.cpp')
+
+shell_dependencies = [wayland_client, wayland_egl, egl, gles, pangocairo, json, systemd, curl, pixbuf, gio,
+                      threads, pulse, xkbcommon, pam_dep, gbm, drm]
+
+library = static_library('newshell', sources, protocol_headers, protocol_code, dependencies: shell_dependencies)
+shell = declare_dependency(link_with: library, sources: protocol_headers, dependencies: shell_dependencies,
+  include_directories: include_directories('src'))
+
+newshell = executable('NewShell', 'src/main.cpp', dependencies: shell, install: true)
 
 # shell-new was its name before: the old name keeps working in existing configs.
 install_symlink('shell-new', install_dir: get_option('bindir'), pointing_to: 'NewShell')
 
 # What the desktop portal starts to ask which window or screen an app may see (see share.hpp).
 install_symlink('newshell-share-picker', install_dir: get_option('bindir'), pointing_to: 'NewShell')
+
+subdir('tests')
