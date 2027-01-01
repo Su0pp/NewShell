@@ -584,9 +584,11 @@ constexpr float launcherMargin = 24;  // around the panel on its surface
 constexpr float launcherRowHeight = 56;
 constexpr float launcherSectionHeight = 30;
 constexpr float launcherFooterHeight = 40;
-constexpr float launcherPreviewListWidth = 340;  // the list's width beside the clipboard pane
-constexpr float launcherListTop = 16 + 52 + 12;                    // inside the panel
-constexpr float launcherListHeight = launcherPanelHeight - launcherListTop - 16;
+constexpr float launcherPreviewListWidth = 340;  // the rows' width beside the clipboard pane
+constexpr float launcherFieldHeight = 52;
+constexpr float launcherListInset = 6;  // the rows in their card
+constexpr float launcherListTop = 8 + launcherFieldHeight + 6 + launcherListInset;  // inside the panel
+constexpr float launcherListHeight = launcherPanelHeight - launcherListTop - launcherListInset - 8;
 // Where a row starts in the list's content, and how tall the content is.
 float launcherRowTop(const std::vector<LauncherRow>& rows, int index);
 float launcherRowHeightOf(const LauncherRow& row);

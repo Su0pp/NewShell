@@ -22,7 +22,7 @@ float launcherContentHeight(const std::vector<LauncherRow>& rows, bool footer) {
     return launcherRowTop(rows, static_cast<int>(rows.size())) + (footer ? launcherFooterHeight : 0.0f);
 }
 
-// bar-new's launcher/Launcher.qml: a panel in the middle with a search bar and the rows under it.
+// A panel in the middle, made like the bar's popups: the search bar is its coloured card, and the rows lie on another.
 Scene layoutLauncher(float width, float height, const LauncherState& state, const Interaction& ui) {
     BarState dummy;
     dummy.atBottom = false;
@@ -31,29 +31,27 @@ Scene layoutLauncher(float width, float height, const LauncherState& state, cons
     if (present <= 0.001f) return std::move(b.scene);
     const float alpha = clamp01(present * 1.5f);
     const float lift = (1 - clamp01(present)) * 14;  // it settles down into place
-    constexpr float pad = 16;
+    constexpr float pad = cardInset, gap = theme::audioGap;
 
     const Rect panel{std::round((width - launcherPanelWidth) / 2), std::round((height - launcherPanelHeight) / 2 + lift),
                      launcherPanelWidth, launcherPanelHeight};
-    b.shapeOnScreen({panel.x - 1, panel.y - 1, panel.width + 2, panel.height + 2}, theme::shapeXxl + 1,
-                    faded(theme::outlineVariant, alpha));
-    b.shapeOnScreen(panel, theme::shapeXxl, faded(theme::surface, alpha));
+    b.shapeOnScreen(panel, theme::shapeXl, faded(theme::surfaceContainer, alpha));
     b.scene.pills.push_back(panel);
     b.scene.popupPanels.push_back(panel);
     b.scene.hits.push_back({panel, {ControlKind::Panel}});
 
-    // The search bar: always focused, so it has the primary border.
-    const Rect field{panel.x + pad, panel.y + pad, panel.width - 2 * pad, 52};
-    b.shapeOnScreen(field, 26, faded(theme::primary, alpha));
-    b.shapeOnScreen({field.x + 2, field.y + 2, field.width - 4, field.height - 4}, 24,
-                    faded(theme::surfaceContainerHighest, alpha));
+    // The search bar.
+    const Rect field{panel.x + pad, panel.y + pad, panel.width - 2 * pad, launcherFieldHeight};
+    b.shapeOnScreen(field, cardRadius, faded(theme::primaryContainer, alpha));
+    TextStyle query = launcherQueryStyle();
+    query.color = theme::onPrimaryContainer;
     b.label({field.x + 8, field.y, 40, field.height}, "\U000F0349", iconSized(theme::primary, 20), alpha);
     const bool typed = !state.query.empty();
     const float textLeft = field.x + 8 + 40 + 2;
     const float textRight = field.x + field.width - (typed ? 8 + 36 + 8 : 16);
     const Rect inside{textLeft, field.y, textRight - textLeft, field.height};
     if (typed) {
-        b.label(inside, state.query, launcherQueryStyle(), alpha, true);
+        b.label(inside, state.query, query, alpha, true);
         // The cursor is a line of its own, so it adds no space between the letters.
         if (state.selectToX > state.selectFromX) {
             const float to = std::min(state.selectToX, inside.width);
@@ -61,22 +59,25 @@ Scene layoutLauncher(float width, float height, const LauncherState& state, cons
                             4, faded(theme::primary, 0.45f * alpha));
         } else if (state.caretShown && state.caretX <= inside.width) {
             b.shapeOnScreen({inside.x + state.caretX, field.y + (field.height - 22) / 2, 1.0f, 22}, 0.0f,
-                            faded(theme::onSurface, alpha));
+                            faded(theme::onPrimaryContainer, alpha));
         }
         const Rect clear{field.x + field.width - 8 - 36, field.y + 8, 36, 36};
         const Control control{ControlKind::LauncherClear};
         const float tint = clamp01(theme::hoverLayer * ui.hoverAmount(control) + theme::pressLayer * ui.pressAmount(control));
-        if (tint > 0.01f) b.shapeOnScreen(clear, 18, faded(theme::onSurfaceVariant, tint * alpha));
+        if (tint > 0.01f) b.shapeOnScreen(clear, 18, faded(theme::onPrimaryContainer, tint * alpha));
         b.scene.hits.push_back({clear, control});
-        b.label(clear, "\U000F0156", iconSized(theme::onSurfaceVariant, 16), alpha);
+        b.label(clear, "\U000F0156", iconSized(theme::onPrimaryContainer, 16), alpha);
     } else {
         b.label(inside, "Search apps and windows, calculate, or type :shortcuts to see all the pages",
-                text(theme::weightText, theme::onSurfaceVariant, 17), alpha, true);
+                text(theme::weightText, theme::onPrimaryContainer, 17), alpha * 0.75f, true);
     }
 
-    // The list, clipped to its own area.
-    const Rect area{panel.x + pad, panel.y + launcherListTop,
-                    state.preview ? launcherPreviewListWidth : panel.width - 2 * pad, launcherListHeight};
+    // The list on its card, clipped to its own area.
+    constexpr float inset = launcherListInset, rowRadius = cardRadius - inset;
+    const Rect area{panel.x + pad + inset, panel.y + launcherListTop,
+                    state.preview ? launcherPreviewListWidth : panel.width - 2 * (pad + inset), launcherListHeight};
+    const Rect listCard{area.x - inset, area.y - inset, area.width + 2 * inset, area.height + 2 * inset};
+    b.shapeOnScreen(listCard, cardRadius, faded(theme::surfaceContainerHigh, alpha));
     b.scene.listClip = area;
     if (state.rows.empty()) {
         b.label({area.x, area.y + area.height / 2 - 52, area.width, 44}, "\U000F0349", iconSized(theme::outline, 36), alpha);
@@ -86,9 +87,9 @@ Scene layoutLauncher(float width, float height, const LauncherState& state, cons
     // Beside the list: what the selected clipboard entry holds, and facts about it.
     if (state.preview) {
         const LauncherPreview& shown = *state.preview;
-        const float paneX = area.x + area.width + 12;
-        const Rect pane{paneX, area.y, panel.x + panel.width - pad - paneX, area.height};
-        b.shapeOnScreen(pane, theme::shapeXl, faded(theme::surfaceContainer, alpha));
+        const float paneX = listCard.x + listCard.width + gap;
+        const Rect pane{paneX, listCard.y, panel.x + panel.width - pad - paneX, listCard.height};
+        b.shapeOnScreen(pane, cardRadius, faded(theme::surfaceContainerHigh, alpha));
         const float rows = static_cast<float>(shown.info.size());
         const float infoHeight = rows > 0 ? rows * 20 + (rows - 1) * 8 : 0.0f;
         const float infoTop = pane.y + pane.height - 14 - infoHeight;
@@ -139,10 +140,10 @@ Scene layoutLauncher(float width, float height, const LauncherState& state, cons
         const Rect card{area.x, y + (row.section.empty() ? 0.0f : launcherSectionHeight), area.width, launcherRowHeight};
         const bool selected = static_cast<int>(i) == state.selected;
         const Control control{ControlKind::LauncherRow, std::to_string(i)};
-        if (selected) b.shapeOnScreen(card, theme::shapeXl, faded(theme::secondaryContainer, alpha));
+        if (selected) b.shapeOnScreen(card, rowRadius, faded(theme::secondaryContainer, alpha));
         const float feedback = clamp01(0.06f * ui.hoverAmount(control) + 0.06f * ui.pressAmount(control));
         if (feedback > 0.005f)
-            b.shapeOnScreen(card, theme::shapeXl,
+            b.shapeOnScreen(card, rowRadius,
                             faded(selected ? theme::onSecondaryContainer : theme::onSurface, feedback * alpha));
         // Only the part of the row inside the list takes the pointer.
         const float hitTop = std::max(card.y, area.y), hitBottom = std::min(card.y + card.height, area.y + area.height);
@@ -266,7 +267,7 @@ Scene layoutLauncher(float width, float height, const LauncherState& state, cons
     // The right-click menu, over everything.
     b.layer = &b.scene.top;
     if (!state.menu.empty()) {
-        constexpr float item = 40, inset = 6;
+        constexpr float item = 40;
         const float menuWidth = state.menuWidth;
         const float menuHeight = static_cast<float>(state.menu.size()) * item + 2 * inset;
         const float mx = std::clamp(state.menuX, panel.x + 8, panel.x + panel.width - menuWidth - 8);
@@ -274,7 +275,7 @@ Scene layoutLauncher(float width, float height, const LauncherState& state, cons
         const Rect card{mx, my, menuWidth, menuHeight};
         b.shapeOnScreen({card.x - 1, card.y - 1, card.width + 2, card.height + 2}, theme::shapeLg + 1,
                         faded(theme::outlineVariant, alpha));
-        b.shapeOnScreen(card, theme::shapeLg, faded(theme::surfaceContainerHigh, alpha));
+        b.shapeOnScreen(card, theme::shapeLg, faded(theme::surfaceContainerHighest, alpha));
         b.scene.hits.push_back({card, {ControlKind::Panel}});
         float iy = card.y + inset;
         for (const LauncherMenuItem& entry : state.menu) {

@@ -6,7 +6,7 @@ using namespace drawing;
 namespace {
 
 constexpr float hubDeviceRow = 60;
-constexpr float hubDevicePitch = 66;
+constexpr float hubDevicePitch = hubDeviceRow + hubGap;
 
 constexpr const char* glyphVpn = "\U000F0582";
 
@@ -42,7 +42,7 @@ void HubBuilder::phonePage(float alpha, float dx) {
         label(r, words, text(theme::weightBold, ink, theme::textSm), alpha);
         return end - width - 8;
     };
-    float y = hubMargin + 44 + hubGap + 4;
+    float y = hubMargin + 44 + 8;
     std::size_t shown = 0;
     for (const PhoneDevice& device : hub.phone.devices) {
         const bool here = device.connected();
@@ -52,7 +52,7 @@ void HubBuilder::phonePage(float alpha, float dx) {
         ++shown;
         const theme::Color color = asks ? theme::primaryContainer : here ? theme::secondaryContainer : theme::surfaceContainerHigh;
         const theme::Color ink = asks ? theme::onPrimaryContainer : here ? theme::onSecondaryContainer : theme::onSurface;
-        shape(at(hubMargin, y, hubInner, tall, dx), theme::shapeXl, faded(color, alpha));
+        shape(at(hubMargin, y, hubInner, tall, dx), cardRadius, faded(color, alpha));
         label(at(hubMargin + 14, y, 30, 64, dx), phoneGlyph(device.kind), iconSized(ink, 22), alpha);
         float end = right - 12;
         if (device.pairing == Pairing::None) end = chip(device, "pair", "Pair", end, y + 16, 64, theme::primary, theme::onPrimary);
@@ -151,7 +151,7 @@ void HubBuilder::bluetoothPage(float alpha, float dx) {
     label(scanRect, glyphScan, iconSized(scanContent, 20), usable ? alpha : alpha * 0.38f);
 
     // A pairing that needs the person: a card above the devices with the code and the answers.
-    float top = hubMargin + 44 + hubGap + 4;
+    float top = hubMargin + 44 + 8;
     using PromptKind = BluetoothState::Prompt::Kind;
     if (usable && bt.prompt.kind != PromptKind::None) {
         const BluetoothState::Prompt& ask = bt.prompt;
@@ -159,7 +159,7 @@ void HubBuilder::bluetoothPage(float alpha, float dx) {
         const bool typing = ask.kind == PromptKind::Enter;
         const float cardHeight = showsCode || typing ? 150.0f : 108.0f;
         const Rect card = at(hubMargin, top, hubInner, cardHeight, dx);
-        shape(card, theme::shapeLg, faded(theme::primaryContainer, alpha));
+        shape(card, cardRadius, faded(theme::primaryContainer, alpha));
         const theme::Color ink = theme::onPrimaryContainer;
         label({card.x + 18, card.y + 14, card.width - 36, 20}, "Pairing with " + ask.name,
               text(theme::weightBold, ink), alpha, true);
@@ -183,7 +183,7 @@ void HubBuilder::bluetoothPage(float alpha, float dx) {
             }
         } else if (typing) {
             const Rect field{card.x + 14, card.y + 60, card.width - 28, 40};
-            shape(field, 20, faded(theme::surface, alpha));
+            shape(field, 20, faded(theme::surfaceContainer, alpha));
             const std::string shown = hub.bluetoothTyped.empty() ? (ask.digits ? "123456" : "0000") : hub.bluetoothTyped;
             label({field.x + 16, field.y, field.width - 32, field.height}, shown,
                   text(theme::weightBold, hub.bluetoothTyped.empty() ? theme::outline : theme::onSurface, theme::textLg),
@@ -235,7 +235,7 @@ void HubBuilder::bluetoothPage(float alpha, float dx) {
         const bool joined = device.connected;
         const theme::Color color = joined ? theme::secondaryContainer : theme::surfaceContainerHigh;
         const theme::Color content = joined ? theme::onSecondaryContainer : theme::onSurface;
-        button(control, rect, b.pressedRadius(control, theme::shapeLg, theme::shapeSm), color,
+        button(control, rect, b.pressedRadius(control, cardRadius, theme::shapeSm), color,
                content, alpha);
         label({rect.x + 12, rect.y, 32, rect.height}, bluetoothGlyph(device.icon),
               iconSized(content, 22), alpha);
@@ -272,7 +272,7 @@ void HubBuilder::linkRow(const Rect& rect, const LinksState::Link& link, float a
     const theme::Color color = link.active ? theme::secondaryContainer : theme::surfaceContainerHigh;
     const theme::Color content = link.active ? theme::onSecondaryContainer : theme::onSurface;
     const bool usable = link.vpn || link.cable || link.active;
-    const float radius = b.pressedRadius(control, theme::shapeLg, theme::shapeSm);
+    const float radius = b.pressedRadius(control, cardRadius, theme::shapeSm);
     if (usable) button(control, rect, radius, color, content, alpha);
     else shape(rect, radius, faded(color, alpha));
     const float dim = usable ? 1.0f : 0.5f;
@@ -354,7 +354,7 @@ void HubBuilder::wifiPage(float alpha, float dx) {
     }
 
     // The networks.
-    const float top = hubMargin + 44 + hubGap + 4;
+    const float top = hubMargin + 44 + 8;
     const float room = std::max(0.0f, height - top - hubMargin);
     const Rect list = at(hubMargin, top, hubInner, room, dx);
     if (alpha > 0.5f) b.scene.hits.push_back({list, {ControlKind::WifiList}});
@@ -408,12 +408,12 @@ void HubBuilder::wifiPage(float alpha, float dx) {
         const theme::Color content = joined ? theme::onSecondaryContainer : theme::onSurface;
         const Rect head = {rect.x, rect.y, rect.width, hubDeviceRow};
         if (asking) {
-            shape(rect, theme::shapeLg, faded(color, alpha));
+            shape(rect, cardRadius, faded(color, alpha));
             if (alpha > 0.5f) b.scene.hits.push_back({rect, {ControlKind::WifiField}});
-            button(control, head, b.pressedRadius(control, theme::shapeLg, theme::shapeSm),
+            button(control, head, b.pressedRadius(control, cardRadius, theme::shapeSm),
                    theme::surfaceContainerHigh, content, alpha);
         } else {
-            button(control, rect, b.pressedRadius(control, theme::shapeLg, theme::shapeSm), color,
+            button(control, rect, b.pressedRadius(control, cardRadius, theme::shapeSm), color,
                    content, alpha);
         }
         const bool locked = network.security != WifiState::Security::Open;

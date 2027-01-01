@@ -14,7 +14,7 @@ constexpr float notePad = 12;
 constexpr float noteIcon = 40;
 constexpr float noteTextX = notePad + noteIcon + 10;
 constexpr float noteLine = 16;
-constexpr float noteGap = 8;
+constexpr float noteGap = hubGap;
 constexpr float noteActions = 30;
 constexpr float noteGroup = 30;
 constexpr int noteTitleSize = theme::textMd;
@@ -69,8 +69,8 @@ float HubBuilder::noteCard(float y, const NotificationView& note, bool toast, bo
         critical ? theme::mix(theme::surfaceContainerHigh, theme::errorContainer, 0.35f)
                  : theme::surfaceContainerHigh;
     const bool clickable = interactive && (toast || note.clickable);
-    const float radius = clickable ? b.pressedRadius(control, theme::shapeLg, theme::shapeMd)
-                                   : theme::shapeLg;
+    const float radius = clickable ? b.pressedRadius(control, cardRadius, theme::shapeMd)
+                                   : cardRadius;
     if (clickable) {
         button(control, card, radius, base, theme::onSurface, alpha);
     } else {
@@ -153,9 +153,7 @@ void HubBuilder::notifications(float y, float alpha, float dx) {
     const auto chip = [&](const Control& control, float width, float right, const char* caption,
                           theme::Color content) {
         const Rect rect = at(hubMargin + hubInner - right - width, y, width, 32, dx);
-        shape(rect, 16, faded(theme::outlineVariant, alpha));  // the outline
-        button(control, {rect.x + 1, rect.y + 1, rect.width - 2, rect.height - 2}, 15,
-               theme::surface, theme::onSurface, alpha);
+        button(control, rect, b.pressedRadius(control, 16, theme::shapeSm), theme::surfaceContainerHigh, theme::onSurface, alpha);
         label(rect, caption, text(theme::weightText, content), alpha);
     };
     chip({ControlKind::NotificationsHistory}, notes.history || notes.silenced ? 64 : 88, 0,
@@ -166,8 +164,7 @@ void HubBuilder::notifications(float y, float alpha, float dx) {
         const float right = 88 + 8 + (anything ? 82 + 8 : 0);
         const Rect rect = at(hubMargin + hubInner - right - 52, y, 52, 32, dx);
         const Control silenced{ControlKind::NotificationsSilenced};
-        shape(rect, 16, faded(theme::outlineVariant, alpha));
-        button(silenced, {rect.x + 1, rect.y + 1, rect.width - 2, rect.height - 2}, 15,
+        button(silenced, rect, b.pressedRadius(silenced, 16, theme::shapeSm),
                theme::tertiaryContainer, theme::onTertiaryContainer, alpha);
         label({rect.x + 6, rect.y, 22, rect.height}, glyphBellOff,
               iconSized(theme::onTertiaryContainer, 15), alpha);
@@ -263,14 +260,14 @@ void HubBuilder::notifications(float y, float alpha, float dx) {
                 const Control mute{ControlKind::NotificationMute, *row.app};
                 const Rect bell = at(hubMargin + hubInner - 60, rowY + 2, 26, 26, dx);
                 button(mute, bell, b.pressedRadius(mute, 13, theme::shapeXs),
-                       muted ? theme::tertiaryContainer : theme::surface,
+                       muted ? theme::tertiaryContainer : theme::surfaceContainer,
                        muted ? theme::onTertiaryContainer : theme::onSurface, alpha);
                 label(bell, muted ? glyphBellOff : glyphBell,
                       iconSized(muted ? theme::onTertiaryContainer : theme::onSurfaceVariant, 15),
                       alpha);
                 const Control clear{ControlKind::NotificationGroupClear, *row.app};
                 const Rect cross = at(hubMargin + hubInner - 30, rowY + 2, 26, 26, dx);
-                button(clear, cross, b.pressedRadius(clear, 13, theme::shapeXs), theme::surface,
+                button(clear, cross, b.pressedRadius(clear, 13, theme::shapeXs), theme::surfaceContainer,
                        theme::onSurface, alpha);
                 label(cross, glyphClose, iconSized(theme::onSurfaceVariant, 15), alpha);
             }

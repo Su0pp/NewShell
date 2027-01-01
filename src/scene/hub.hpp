@@ -6,8 +6,9 @@
 
 namespace drawing {
 
-inline constexpr float hubMargin = 14;
-inline constexpr float hubGap = 10;
+// The same as in the bar's popups: cards near the panel's edge, and near each other.
+inline constexpr float hubMargin = cardInset;
+inline constexpr float hubGap = theme::audioGap;
 inline constexpr float hubInner = hubPanelWidth - 2 * hubMargin;
 
 inline constexpr const char* glyphCable = "\U000F0200";
@@ -73,6 +74,7 @@ struct HubBuilder {
 
     void build();
     void banner(float y, float alpha, float dx);
+    float levels(float y, float alpha, float dx);
     void levelRow(float y, bool volume, float alpha, float dx);
     void tile(const Rect& r, const char* id, const char* glyph, const std::string& title,
               const std::string& status, float on, bool enabled, float alpha);

@@ -9,6 +9,7 @@ constexpr float hubBanner = 68;
 constexpr float hubRow = 60;
 constexpr float hubTile = 68;
 constexpr float driveRow = 52;
+constexpr float levelPitch = 48;  // a slider's row in the card of both
 constexpr float systemHeight = 96;  // the system card
 constexpr float hubShift = 40;  // how far a page slides while it changes
 
@@ -56,10 +57,7 @@ std::string phoneStatus(const PhoneDevice& device) {
 void HubBuilder::build() {
     if (hub.slide <= 0.001f) return;
     const Rect panel = at(0, 0, hubPanelWidth, height);
-    // The panel with a thin outline.
-    shape({panel.x - 1, panel.y - 1, panel.width + 2, panel.height + 2}, theme::shapeXxl + 1,
-          theme::outlineVariant);
-    shape(panel, theme::shapeXxl, theme::surface);
+    shape(panel, theme::shapeXl, theme::surfaceContainer);
     b.scene.pills.push_back(panel);
     b.scene.popupPanels.push_back(panel);
     b.scene.hits.push_back({panel, {ControlKind::Panel}});
@@ -78,53 +76,61 @@ void HubBuilder::build() {
     if (hub.power > 0.01f) powerMenu();
 }
 
-// The banner: who is logged in, how long for, and lock and power.
+// The banner: who is logged in, how long for, and the buttons. It is the coloured card of the panel.
 void HubBuilder::banner(float y, float alpha, float dx) {
-    shape(at(hubMargin, y, hubInner, hubBanner, dx), theme::shapeXl,
-          faded(theme::surfaceContainerHigh, alpha));
+    shape(at(hubMargin, y, hubInner, hubBanner, dx), cardRadius,
+          faded(theme::primaryContainer, alpha));
     const Rect avatar = at(hubMargin + 14, y + 13, 42, 42, dx);
-    shape(avatar, 21, faded(theme::primaryContainer, alpha));
-    label(avatar, glyphAccount, iconSized(theme::onPrimaryContainer, 24), alpha);
+    shape(avatar, 21, faded(theme::primary, alpha));
+    label(avatar, glyphAccount, iconSized(theme::onPrimary, 24), alpha);
 
+    const theme::Color ink = theme::onPrimaryContainer, quiet = theme::mix(theme::primaryContainer, ink, 0.12f);
     const float right = hubMargin + hubInner;
     const Control powerControl{ControlKind::HubPower}, lockControl{ControlKind::HubLock};
     const float powerOpen = clamp01(hub.power);
     const Rect powerRect = at(right - 14 - 40, y + 14, 40, 40, dx);
     const Rect lockRect = at(right - 14 - 40 - 8 - 40, y + 14, 40, 40, dx);
     button(lockControl, lockRect, b.pressedRadius(lockControl, 20, theme::shapeSm),
-           theme::surfaceContainerHighest, theme::onSurfaceVariant, alpha);
-    label(lockRect, glyphLock, iconSized(theme::onSurfaceVariant, 18), alpha);
+           quiet, ink, alpha);
+    label(lockRect, glyphLock, iconSized(ink, 18), alpha);
     const Control wallpaperControl{ControlKind::HubWallpaper};
     const Rect wallpaperRect = at(right - 14 - 40 - 8 - 40 - 8 - 40, y + 14, 40, 40, dx);
     button(wallpaperControl, wallpaperRect,
-           b.pressedRadius(wallpaperControl, 20, theme::shapeSm), theme::surfaceContainerHighest,
-           theme::onSurfaceVariant, alpha);
-    label(wallpaperRect, glyphImage, iconSized(theme::onSurfaceVariant, 18), alpha);
+           b.pressedRadius(wallpaperControl, 20, theme::shapeSm), quiet,
+           ink, alpha);
+    label(wallpaperRect, glyphImage, iconSized(ink, 18), alpha);
     const Control settingsControl{ControlKind::HubSettings};
     const Rect settingsRect = at(right - 14 - 40 - 3 * 48, y + 14, 40, 40, dx);
-    button(settingsControl, settingsRect, b.pressedRadius(settingsControl, 20, theme::shapeSm), theme::surfaceContainerHighest,
-           theme::onSurfaceVariant, alpha);
-    label(settingsRect, "\U000F0493", iconSized(theme::onSurfaceVariant, 18), alpha);
+    button(settingsControl, settingsRect, b.pressedRadius(settingsControl, 20, theme::shapeSm), quiet,
+           ink, alpha);
+    label(settingsRect, "\U000F0493", iconSized(ink, 18), alpha);
     button(powerControl, powerRect,
            b.pressedRadius(powerControl, lerp(20, theme::shapeMd, powerOpen), theme::shapeSm),
-           theme::mix(theme::surfaceContainerHighest, theme::errorContainer, powerOpen),
-           powerOpen > 0.5f ? theme::onErrorContainer : theme::onSurfaceVariant, alpha);
+           theme::mix(quiet, theme::errorContainer, powerOpen),
+           powerOpen > 0.5f ? theme::onErrorContainer : ink, alpha);
     label(powerRect, glyphPower,
-          iconSized(powerOpen > 0.5f ? theme::onErrorContainer : theme::onSurfaceVariant, 18),
+          iconSized(powerOpen > 0.5f ? theme::onErrorContainer : ink, 18),
           alpha);
 
     const float textX = hubMargin + 14 + 42 + 12;
     const float textWidth = (right - 14 - 40 - 3 * 48 - 8) - textX;
     label(at(textX, y + 14, textWidth, 22, dx), hub.user,
-          text(theme::weightBold, theme::onSurface, theme::textLg), alpha, true);
+          text(theme::weightBold, ink, theme::textLg), alpha, true);
     label(at(textX, y + 36, textWidth, 18, dx), hub.uptime,
-          text(theme::weightText, theme::onSurfaceVariant), alpha, true);
+          text(theme::weightText, ink), alpha, true);
+}
+
+// The card with the volume and, where a screen can be dimmed, the brightness. Returns its height.
+float HubBuilder::levels(float y, float alpha, float dx) {
+    const float cardHeight = (hub.backlight ? 2 : 1) * levelPitch + 8;
+    shape(at(hubMargin, y, hubInner, cardHeight, dx), cardRadius, faded(theme::surfaceContainerHigh, alpha));
+    levelRow(y + 4 - (hubRow - levelPitch) / 2, true, alpha, dx);
+    if (hub.backlight) levelRow(y + 4 + levelPitch - (hubRow - levelPitch) / 2, false, alpha, dx);
+    return cardHeight;
 }
 
 // The volume row (with a mute button) or the brightness row.
 void HubBuilder::levelRow(float y, bool volume, float alpha, float dx) {
-    shape(at(hubMargin, y, hubInner, hubRow, dx), theme::shapeXl,
-          faded(theme::surfaceContainerHigh, alpha));
     const AudioDevice* output = hub.audio ? hub.audio->output() : nullptr;
     const bool muted = volume && output && output->muted;
     const float level = volume ? (output ? output->level : 0) : hub.brightness;
@@ -160,7 +166,7 @@ void HubBuilder::tile(const Rect& r, const char* id, const char* glyph, const st
     const float t = clamp01(on);
     const theme::Color color = theme::mix(theme::surfaceContainerHigh, theme::primaryContainer, t);
     const theme::Color content = theme::mix(theme::onSurface, theme::onPrimaryContainer, t);
-    const float radius = b.pressedRadius(control, lerp(theme::shapeLg, theme::shapeXl, t),
+    const float radius = b.pressedRadius(control, lerp(cardRadius, theme::shapeXl, t),
                                          theme::shapeSm);
     if (enabled) {
         button(control, r, radius, color, content, alpha);
@@ -188,13 +194,13 @@ float HubBuilder::playerCard(float y, float alpha, float dx) {
     const theme::Color onAccent = hub.tint ? hub.tint->base : theme::onPrimary;
     const theme::Color shade = hub.tint ? hub.tint->base : theme::surfaceContainerHigh;
 
-    shape(card, theme::shapeXl, faded(theme::surfaceContainerHigh, alpha));
+    shape(card, cardRadius, faded(theme::surfaceContainerHigh, alpha));
     // The blurred cover is a picture; pictures come after a layer's shapes, so
     // it gets a layer of its own and what lies over it another.
     layerTo(&b.scene.status);
-    if (hub.blurred) b.scene.status.pictures.push_back({card, theme::shapeXl, hub.blurred, alpha, true});
+    if (hub.blurred) b.scene.status.pictures.push_back({card, cardRadius, hub.blurred, alpha, true});
     layerTo(&b.scene.deviceList);
-    shape(card, theme::shapeXl, faded(shade, (hub.blurred ? 0.62f : 0.0f) * alpha));
+    shape(card, cardRadius, faded(shade, (hub.blurred ? 0.62f : 0.0f) * alpha));
 
     const float left = hubMargin + 16;
     const float width = hubInner - 32;
@@ -303,7 +309,7 @@ float HubBuilder::playerCard(float y, float alpha, float dx) {
 void HubBuilder::systemCard(float y, float alpha, float dx) {
     const SystemStats& stats = *hub.system;
     const Rect card = at(hubMargin, y, hubInner, systemHeight, dx);
-    shape(card, theme::shapeXl, faded(theme::surfaceContainerHigh, alpha));
+    shape(card, cardRadius, faded(theme::surfaceContainerHigh, alpha));
     struct Column {
         const char* name;
         bool known;
@@ -333,7 +339,7 @@ void HubBuilder::systemCard(float y, float alpha, float dx) {
         const Column& column = columns[i];
         const float x = hubMargin + pad + static_cast<float>(i) * (each + gap);
         label(at(x, y + 9, each, 16, dx), column.name,
-              text(theme::weightBold, theme::onSurfaceVariant, theme::textSm), alpha, true);
+              text(theme::weightBold, column.accent, theme::textSm), alpha, true);
         label(at(x, y + 25, each, 26, dx),
               column.known ? std::format("{}%", static_cast<int>(std::lround(column.value * 100))) : "--",
               text(theme::weightBold, theme::onSurface, 20), alpha, true);
@@ -363,7 +369,7 @@ float HubBuilder::phoneCard(float y, float alpha, float dx) {
     if (asks != hub.phone.devices.end()) device = &*asks;
     const Control card{ControlKind::PhoneCard};
     const Rect rect = at(hubMargin, y, hubInner, hubRow, dx);
-    button(card, rect, b.pressedRadius(card, theme::shapeXl, theme::shapeSm), theme::surfaceContainerHigh, theme::onSurface, alpha);
+    button(card, rect, b.pressedRadius(card, cardRadius, theme::shapeSm), theme::surfaceContainerHigh, theme::onSurface, alpha);
     const bool here = device && device->connected();
     label(at(hubMargin + 14, y, 30, hubRow, dx), device ? phoneGlyph(device->kind) : theme::glyphPhone,
           iconSized(here ? theme::primary : theme::onSurfaceVariant, 22), alpha);
@@ -395,7 +401,7 @@ float HubBuilder::drivesCard(float y, float alpha, float dx) {
     constexpr float row = driveRow;
     const std::size_t count = std::min(hub.drives.size(), cut.drives);
     const float cardHeight = drivesHeight();
-    shape(at(hubMargin, y, hubInner, cardHeight, dx), theme::shapeXl, faded(theme::surfaceContainerHigh, alpha));
+    shape(at(hubMargin, y, hubInner, cardHeight, dx), cardRadius, faded(theme::surfaceContainerHigh, alpha));
     for (std::size_t i = 0; i < count; ++i) {
         const HubState::DriveRow& drive = hub.drives[i];
         const float top = y + 4 + static_cast<float>(i) * row;
@@ -438,8 +444,8 @@ void HubBuilder::makeRoom(float y) {
         if (hub.phone.installed && !cut.phone) end += hubRow + hubGap;
         if (hub.system && !cut.system) end += systemHeight + hubGap;
         if (const float drives = drivesHeight(); drives > 0) end += drives + hubGap;
-        if (const float player = playerHeight(); player > 0) end += player + hubGap + 6;
-        return end + 32 + hubMargin <= height;
+        if (const float player = playerHeight(); player > 0) end += player + hubGap;
+        return end + 6 + 32 + hubMargin <= height;
     };
     cut = {};
     if (!fits()) cut.system = true;
@@ -452,12 +458,7 @@ void HubBuilder::mainPage(float alpha, float dx) {
     float y = hubMargin;
     banner(y, alpha, dx);
     y += hubBanner + hubGap;
-    levelRow(y, true, alpha, dx);
-    y += hubRow + hubGap;
-    if (hub.backlight) {
-        levelRow(y, false, alpha, dx);
-        y += hubRow + hubGap;
-    }
+    y += levels(y, alpha, dx) + hubGap;
 
     const float half = (hubInner - hubGap) / 2;
     const BluetoothState& bt = hub.bluetooth;
@@ -523,8 +524,8 @@ void HubBuilder::mainPage(float alpha, float dx) {
     }
     y += drivesCard(y, alpha, dx);
     const float player = playerCard(y, alpha, dx);
-    if (player > 0) y += player + hubGap + 6;
-    notifications(y, alpha, dx);
+    if (player > 0) y += player + hubGap;
+    notifications(y + 6, alpha, dx);
 }
 
 // The power menu scales in from its top right corner, over everything.
@@ -536,9 +537,9 @@ void HubBuilder::powerMenu() {
     const float full = 3 * rowHeight + 2 * 2 + 16;
     const float right = hubPanelWidth - hubMargin, top = hubMargin + hubBanner - 4;
     const Rect card = at(right - width * scale, top, width * scale, full * scale);
-    shape({card.x - 1, card.y - 1, card.width + 2, card.height + 2}, theme::shapeXl + 1,
+    shape({card.x - 1, card.y - 1, card.width + 2, card.height + 2}, cardRadius + 1,
           faded(theme::outlineVariant, a));
-    shape(card, theme::shapeXl, faded(theme::surfaceContainerHighest, a));
+    shape(card, cardRadius, faded(theme::surfaceContainerHighest, a));
     b.scene.hits.push_back({card, {ControlKind::PowerMenu}});
 
     struct Row {

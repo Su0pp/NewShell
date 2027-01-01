@@ -59,6 +59,7 @@ inline constexpr float menuSeparator = theme::traySeparator;
 // The audio popup.
 inline constexpr float audioWidth = theme::audioPopupWidth;
 inline constexpr float cardInset = 8;  // card to panel edge
+inline constexpr float cardRadius = theme::shapeXl - cardInset;  // its corners follow the panel's
 inline constexpr float cardHeight = theme::audioCardHeight;
 
 inline constexpr float cardWidth = audioWidth - 2 * cardInset;  // once the popup is open

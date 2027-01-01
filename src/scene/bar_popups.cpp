@@ -8,7 +8,6 @@ namespace {
 constexpr float menuHeader = theme::trayHeader;
 constexpr float menuListMax = theme::trayListMax;
 
-constexpr float cardRadius = theme::shapeXl - cardInset;
 
 constexpr float listWidth = 280;
 constexpr float listRow = 32;

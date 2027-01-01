@@ -163,8 +163,12 @@ TILES = (900, 230, 340, 180)
 
 
 def everything():
+    # The shell says that the bar is there just before it draws it for the first time.
+    def pills(shot):
+        return len({shot.at(x, 27) for x in range(0, WIDTH, 2)}) > 5
+
+    expect("the bar is at the top, with pills on it", lambda: pills(Shot()), 30)
     empty = settled()
-    check("the bar is at the top, with pills on it", len({empty.at(x, 27) for x in range(0, WIDTH, 2)}) > 5)
 
     # The launcher, by keyboard.
     tell("toggle", "launcher")
@@ -195,7 +199,7 @@ def everything():
     click(WIDTH - 30, 27)
     expect("the button at the right opens the control centre", lambda: Shot().differs(empty, RIGHT) > 0.9)
     before = settled()
-    tile = (950, 400)
+    tile = (950, 374)
     click(*tile)
     expect("a click on game mode switches it on", lambda: before.at(tile[0] - 60, tile[1] - 20) != Shot().at(tile[0] - 60, tile[1] - 20))
     settled()
