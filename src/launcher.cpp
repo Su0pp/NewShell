@@ -2037,6 +2037,7 @@ LauncherState Launcher::gather() {
     }
     LauncherState state;
     state.present = slide_.value();
+    state.scale = scale();
     state.query = query_;
     const auto widthTo = [&](std::size_t at) {
         return at == 0 ? 0.0f : app_.renderer().textWidth(query_.substr(0, std::min(at, query_.size())), launcherQueryStyle());

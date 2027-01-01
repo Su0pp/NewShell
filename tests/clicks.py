@@ -333,10 +333,10 @@ def more(empty):
     keys("-k", "Escape")
     expect("and escape closes it", lambda: Shot().differs(empty, box) == 0)
 
-    # A notification.
+    # A notification. It stays for longer than the look at it takes, also when that waits for the minute to change.
     if shutil.which("busctl"):
         sent = subprocess.run(["busctl", "--user", "call", "org.freedesktop.Notifications", "/org/freedesktop/Notifications", "org.freedesktop.Notifications",
-                               "Notify", "susssasa{sv}i", "Test", "0", "", "A title", "Some words", "0", "0", "4000"], env=os.environ | {"XDG_RUNTIME_DIR": run}, capture_output=True, text=True)
+                               "Notify", "susssasa{sv}i", "Test", "0", "", "A title", "Some words", "0", "0", "10000"], env=os.environ | {"XDG_RUNTIME_DIR": run}, capture_output=True, text=True)
         check("a notification is taken " + sent.stderr.strip(), sent.returncode == 0)
         corner = (880, 70, 380, 70)
         expect("and shown", lambda: Shot().differs(empty, corner) > 0.3)

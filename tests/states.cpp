@@ -803,6 +803,29 @@ std::vector<Film> allFilms(float scale) {
         }
         films.push_back(std::move(film));
     }
+    // The launcher on its way in, and its list while the wheel's scrolling runs out.
+    const auto launching = [&](const std::string& name, const std::function<void(LauncherState&, float)>& change) {
+        Film film{std::format("{} at {}", name, scale), {}};
+        for (int frame = 1; frame <= 45; ++frame) {
+            LauncherState s = launcher();
+            s.scale = scale;
+            s.present = 1;
+            change(s, 1 - std::exp(-static_cast<float>(frame) / 8));
+            film.frames.push_back(layoutLauncher(launcherPanelWidth + 2 * launcherMargin, launcherPanelHeight + 2 * launcherMargin, s, Interaction{}));
+        }
+        films.push_back(std::move(film));
+    };
+    const auto settings = [](LauncherState& s) {
+        for (LauncherRow& row : s.rows) {
+            row.setting.present = true;
+            row.setting.value = "20";
+            row.setting.changed = true;
+        }
+    };
+    launching("launcher", [](LauncherState& s, float along) { s.present = along; });
+    launching("launcher with settings", [&](LauncherState& s, float along) { settings(s); s.present = along; });
+    launching("launcher scrolling", [](LauncherState& s, float along) { s.scroll = along * 170; });
+    launching("settings scrolling", [&](LauncherState& s, float along) { settings(s); s.scroll = along * 170; });
     Film film{std::format("control centre at {}", scale), {}};
     for (int frame = 1; frame <= 45; ++frame) {
         HubState s = hub();

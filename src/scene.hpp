@@ -581,6 +581,7 @@ struct LauncherState {
     float menuX = 0, menuY = 0;
     float menuWidth = 240;
     std::optional<LauncherPreview> preview;  // narrows the list to launcherPreviewListWidth
+    float scale = 1;  // real pixels to a logical one
 };
 constexpr float launcherPanelWidth = 900;
 constexpr float launcherPanelHeight = 560;
