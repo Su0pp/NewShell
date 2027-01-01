@@ -471,6 +471,27 @@ void bars(std::vector<View>& views) {
     }
 }
 
+// The dock with a few apps, two of them running, one on its way out.
+DockState dockState() {
+    DockState s;
+    s.pins = 3;
+    s.apps = 5;
+    const float full = 2 * dock::padding + 6 * (s.cell + dock::gap) - dock::gap + dock::separator;
+    for (int i = 0; i < 5; ++i) {
+        DockIcon icon{.key = std::format("app{}", i), .name = std::format("App {}", i), .icon = i == 1 ? nullptr : picture(64, 64)};
+        icon.x = -full / 2 + dock::padding + static_cast<float>(i + 1) * (s.cell + dock::gap) + (i > 2 ? dock::separator : 0);
+        icon.windows = static_cast<std::size_t>(i);
+        icon.focused = i == 3;
+        s.icons.push_back(std::move(icon));
+    }
+    return s;
+}
+DockPopup dockPopup(int cards) {
+    DockPopup p{.shown = 1, .open = true, .x = 300, .name = "App 2", .nameWidth = 41.3f, .icon = picture(64, 64)};
+    for (int i = 0; i < cards; ++i) p.cards.push_back({std::format("0x{}", i), i ? longText : "A window", i == 1 ? nullptr : picture(160, 100), i == 2 ? 0.7f : 1.6f});
+    return p;
+}
+
 LauncherState launcher() {
     LauncherState s;
     s.present = 1;
@@ -717,6 +738,24 @@ void others(std::vector<View>& views) {
                 return layoutSwitcher(width, height, s, ui);
             });
 
+    // The dock.
+    const auto docked = [&](const std::string& name, const std::function<void(DockState&)>& change, bool settled = true) {
+        for (const bool top : {false, true})
+            add("dock/" + name + (top ? " top" : ""), 1280, 321, [=](float w, float h, const Interaction& ui) {
+                DockState s = dockState();
+                s.top = top;
+                change(s);
+                return layoutDock(w, h, s, ui).scene;
+            }, settled);
+    };
+    docked("apps", [](DockState&) {});
+    docked("on its way", [](DockState& s) { s.shown = 0.4f; s.icons[4].present = 0.5f; s.icons[4].leaving = true; s.icons[0].jump = 0.6f; s.apps = 4; }, false);
+    docked("dragging", [](DockState& s) { s.held = "app1"; s.heldX = 700; });
+    docked("small", [](DockState& s) { s.cell = 30; });
+    docked("name", [](DockState& s) { s.popup = dockPopup(0); });
+    docked("previews", [](DockState& s) { s.popup = dockPopup(3); });
+    docked("previews on their way", [](DockState& s) { s.popup = dockPopup(2); s.popup->shown = 0.6f; s.popup->open = false; });
+
     // The small ones.
     for (const bool bottom : {false, true}) {
         const std::string at = bottom ? " bottom" : "";
@@ -815,6 +854,39 @@ std::vector<Film> allFilms(float scale) {
         }
         films.push_back(std::move(film));
     };
+    // The dock coming in with an app arriving, its previews gliding to another app, and the wallpapers.
+    const auto filmed = [&](const std::string& name, const std::function<Scene(float)>& picture) {
+        Film film{std::format("{} at {}", name, scale), {}};
+        for (int frame = 1; frame <= 45; ++frame) film.frames.push_back(picture(1 - std::exp(-static_cast<float>(frame) / 8)));
+        films.push_back(std::move(film));
+    };
+    filmed("dock", [&](float along) {
+        DockState s = dockState();
+        s.scale = scale;
+        s.shown = along;
+        for (DockIcon& icon : s.icons) icon.x += (1 - along) * 28;
+        return layoutDock(1280, 321, s, Interaction{}).scene;
+    });
+    filmed("dock previews", [&](float along) {
+        DockState s = dockState();
+        s.scale = scale;
+        s.popup = dockPopup(3);
+        s.popup->shown = along;
+        s.popup->x += along * 117;
+        return layoutDock(1280, 321, s, Interaction{}).scene;
+    });
+    filmed("wallpapers", [&](float along) {
+        SwitcherState s;
+        s.scale = scale;
+        s.slide = along;
+        s.position = 3 + along;
+        s.count = s.total = 9;
+        for (int i = 0; i < 9; ++i) s.cards.push_back({i, picture(320, 180), i == 4});
+        s.name = "A name";
+        s.query = "moun";
+        s.chips = {{"all", "All monitors", true}, {"DP-1", "DP-1", false}};
+        return layoutSwitcher(1280, switcherPanelHeight(1280) + 2 * switcherMargin, s, Interaction{});
+    });
     const auto settings = [](LauncherState& s) {
         for (LauncherRow& row : s.rows) {
             row.setting.present = true;

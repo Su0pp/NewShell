@@ -277,6 +277,7 @@ SwitcherState Switcher::gather() {
     Wallpapers& wallpapers = app_.wallpapers();
     const auto& files = wallpapers.files();
     SwitcherState state;
+    state.scale = scale();
     state.slide = slide_.value();
     state.position = position_.value();
     state.count = static_cast<int>(shown_.size());

@@ -83,7 +83,7 @@ public:
     DockMode mode() const { return mode_; }
     const std::string& outputName() const { return outputName_; }
     // How much of the monitor's edge it takes, away from the edge.
-    static constexpr int depth = 72;
+    static constexpr int depth = static_cast<int>(dock::depth);
     static constexpr int usualWidth = 1280;
 
     int timeout() const;
@@ -117,6 +117,7 @@ private:
 
     void advance(float seconds) override;
     Scene layout(Renderer& renderer) override;
+    DockState gather(Renderer& renderer);
     void laidOut() override;
     bool moving() const override { return more_; }
     bool wanted() const;  // it should be on screen now

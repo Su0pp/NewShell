@@ -376,6 +376,7 @@ struct SwitcherState {
     float selectToX = 0;  // the whole search text is selected (Ctrl+A): the width of it; 0 when not
     std::string folder;
     std::vector<SwitcherChip> chips;  // empty with a single monitor
+    float scale = 1;  // real pixels to a logical one
 };
 // The panel's size for a surface this wide: the carousel scales down on narrow screens.
 float switcherPanelWidth(float surfaceWidth);
@@ -383,6 +384,53 @@ float switcherPanelHeight(float surfaceWidth);
 constexpr float switcherMargin = 12;  // around the panel on its surface
 // Lays out the wallpaper switcher, which sits at the bottom of its surface.
 Scene layoutSwitcher(float width, float height, const SwitcherState& state, const Interaction& ui);
+
+// The dock: the launcher's button, the pinned apps, and after a line the others that run. Over one of them, its name or its
+// windows.
+namespace dock {
+constexpr float depth = 72;  // how much of the screen's edge it takes
+constexpr float panelHeight = 64, margin = 8, padding = 6, gap = 4, separator = 13;
+constexpr float cardWidth = 280, cardHeight = 213, shotWidth = 264, shotHeight = 165;
+}  // namespace dock
+struct DockIcon {
+    std::string key, name;
+    std::shared_ptr<const Image> icon = {};  // nullptr shows a letter instead
+    float x = 0;                        // its left edge, from the middle of the surface
+    float present = 1, jump = 0;        // how much of it is there, and how far it hops
+    bool leaving = false, focused = false;
+    std::size_t windows = 0;
+};
+struct DockCard {
+    std::string address, title;
+    std::shared_ptr<const Image> shot = {};  // nullptr shows the app's icon instead
+    float aspect = 1.6f;
+};
+struct DockPopup {
+    float shown = 0;
+    bool open = false;  // and takes the pointer
+    float x = 0;        // its left edge, gliding from app to app
+    std::string name = {};
+    float nameWidth = 0;
+    std::shared_ptr<const Image> icon = {};
+    std::vector<DockCard> cards = {};  // with none it is only the name
+    float width() const { return cards.empty() ? nameWidth + 28 : static_cast<float>(cards.size()) * dock::cardWidth + 12; }
+};
+struct DockState {
+    float scale = 1;  // real pixels to a logical one
+    bool top = false;  // at the top edge
+    float shown = 1;
+    float cell = 52;  // an app's place, smaller when there are many
+    std::size_t pins = 0, apps = 0;
+    std::vector<DockIcon> icons = {};
+    std::string held = {};  // the one that is dragged, with its middle at heldX
+    float heldX = 0;
+    std::optional<DockPopup> popup = {};
+};
+struct DockScene {
+    Scene scene;
+    Rect panel{}, popup{};
+};
+DockScene layoutDock(float width, float height, const DockState& state, const Interaction& ui);
 
 // The overview: a strip of workspaces along the top, the windows below as a grid of previews,
 // and a search field under them, over a blurred picture of the screen.

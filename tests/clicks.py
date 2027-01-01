@@ -435,7 +435,12 @@ def desktop(empty):
     expect("and a file on the desktop", lambda: Shot().differs(empty, corner) > 0.05)
     rests("the dock and the desktop")
     plain = settled()
+    over = (300, 620, 300, 180)  # clear of the pointer, before and after
+    hand("move 675 858")
+    expect("an app in the dock shows its windows", lambda: Shot().differs(plain, over) > 0.5)
+    rests("the windows over the dock")
     hand("move 600 400")
+    expect("which go once the pointer has left", lambda: Shot().differs(plain, over) == 0)
     hand("right")
     menu = (610, 410, 120, 60)
     expect("a right click on the desktop opens its menu", lambda: Shot().differs(plain, menu) > 0.9)

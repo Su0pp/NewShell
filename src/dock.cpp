@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <ranges>
 #include <set>
 
 #include <nlohmann/json.hpp>
@@ -19,9 +20,9 @@ using namespace std::chrono_literals;
 
 namespace {
 
-constexpr float panelHeight = 64, margin = 8, padding = 6, gap = 4, separator = 13;
-constexpr float fullCell = 52, iconShare = 38.0f / 52.0f;
-constexpr float cardWidth = 280, cardHeight = 213, cardPadding = 8, shotWidth = 264, shotHeight = 165;
+using namespace dock;
+
+constexpr float fullCell = 52;
 constexpr int surfaceDepth = Dock::depth + 8 + static_cast<int>(cardHeight) + 28;
 
 std::string lowered(std::string text) {
@@ -34,17 +35,9 @@ std::string lastPart(const std::string& text, char at) {
     return found == std::string::npos ? text : text.substr(found + 1);
 }
 
-theme::Color faded(theme::Color color, float opacity) {
-    color.a *= std::clamp(opacity, 0.0f, 1.0f);
-    return color;
-}
-
 int until(std::chrono::steady_clock::time_point at) {
     return std::max(0, static_cast<int>(std::chrono::ceil<std::chrono::milliseconds>(at - std::chrono::steady_clock::now()).count()));
 }
-
-TextStyle textStyle(theme::Color color, float size = theme::textMd) { return {theme::fontText, size, theme::weightText, color}; }
-TextStyle iconStyle(theme::Color color, float size) { return {theme::fontIcon, size, 400, color, true}; }
 
 }  // namespace
 
@@ -695,155 +688,57 @@ void Dock::advance(float seconds) {
     }
 }
 
-Scene Dock::layout(Renderer& renderer) {
-    Scene scene;
-    const std::vector<DockApp>& apps = app_.dock().apps();
-    const float w = static_cast<float>(width_), h = static_cast<float>(height_), middle = std::round(w / 2);
-    const float size = cell(), step = size + gap;
-    const auto fromEdge = [&](float distance, float height) { return top_ ? distance : h - distance - height; };
-    const float away = (1 - shown_.value()) * (static_cast<float>(depth) + 8);
-
-    // The panel reaches as far as what is on it.
-    float left = -step / 2 - padding, right = step / 2 + padding;
-    bool divided = false;
-    float divider = 0;
-    {
-        const bool someRunning = std::ranges::any_of(apps, [&](const DockApp& a) { return !a.pinned; });
-        const float full = 2 * padding + static_cast<float>(1 + apps.size()) * step - gap + (someRunning ? separator : 0);
-        left = -full / 2;
-        right = full / 2;
-        for (const auto& [key, item] : items_) right = std::max(right, item.x.value() + size * std::min(1.0f, item.present.value()) + padding);
-        for (const auto& [key, item] : items_)
-            if (!item.leaving) left = std::min(left, item.x.value() - step - padding);
-        std::size_t pins = 0;
-        for (const DockApp& app : apps) pins += app.pinned;
-        divided = someRunning && dragKey_.empty();
-        divider = -full / 2 + padding + static_cast<float>(1 + pins) * step - gap / 2 + separator / 2;
+// What it looks like now, for layoutDock.
+DockState Dock::gather(Renderer& renderer) {
+    DockState state{.scale = scale(), .top = top_, .shown = shown_.value(), .cell = cell()};
+    const DockModel& model = app_.dock();
+    state.apps = model.apps().size();
+    for (const DockApp& app : model.apps()) state.pins += app.pinned;
+    for (const auto& [key, item] : items_) {
+        const DockApp* app = model.find(key);
+        state.icons.push_back({.key = key, .name = app ? app->name : "", .icon = item.icon, .x = item.x.value(), .present = item.present.value(),
+                               .jump = item.jump.value(), .leaving = item.leaving, .focused = app && app->focused, .windows = app ? app->windows.size() : 0});
     }
-    panel_ = {middle + left, fromEdge(margin - away, panelHeight), right - left, panelHeight};
-    if (shown_.value() > 0.01f) {
-        scene.shapes.push_back({{panel_.x - 1, panel_.y - 1, panel_.width + 2, panel_.height + 2}, 21, faded(theme::outlineVariant, 0.55f)});
-        scene.shapes.push_back({panel_, 20, theme::surfaceContainer});
-        scene.hits.push_back({panel_, {ControlKind::Panel}});
-
-        const float inset = (panelHeight - size) / 2;
-        const Rect launcher{panel_.x + padding, panel_.y + inset, size, size};
-        const Control open{ControlKind::DockLauncher};
-        const float over = ui_.hoverAmount(open);
-        const float round = size * (0.30f + 0.20f * over);
-        const Rect tile{launcher.x + 5, launcher.y + 5, size - 10, size - 10};
-        scene.shapes.push_back({tile, round, theme::mix(theme::primaryContainer, theme::onPrimaryContainer, theme::hoverLayer * over + theme::pressLayer * ui_.pressAmount(open))});
-        scene.labels.push_back({tile, "\U000F003B", iconStyle(theme::onPrimaryContainer, size * 0.46f)});
-        scene.hits.push_back({launcher, open});
-        if (divided) scene.shapes.push_back({{std::round(middle + divider), panel_.y + 14, 1, panelHeight - 28}, 0, theme::outlineVariant});
-
-        const auto draw = [&](const std::string& key, const Item& item, const DockApp* app) {
-            const bool held = key == dragKey_ && pointer_;
-            const float x = held ? pointer_->x - size / 2 : middle + item.x.value();
-            const Rect box{x, panel_.y + inset, size, size};
-            const Control control{ControlKind::DockItem, key};
-            const float hover = held ? 1.0f : ui_.hoverAmount(control), press = ui_.pressAmount(control);
-            std::vector<Shape>& shapes = held ? scene.top.shapes : scene.shapes;
-            std::vector<Picture>& pictures = held ? scene.top.pictures : scene.pictures;
-            const float layer = (app && app->focused ? 0.10f : 0.0f) + theme::hoverLayer * hover + theme::pressLayer * press;
-            const float present = std::clamp(item.present.value(), 0.0f, 1.2f);
-            if (layer > 0.004f) shapes.push_back({box, 14, faded(theme::onSurface, layer * present)});
-            const float grown = size * iconShare * (1 + 0.08f * hover - 0.08f * press) * present;
-            const float lift = item.jump.value() * 10 * (top_ ? 1.0f : -1.0f);
-            const Rect picture{box.x + (size - grown) / 2, box.y + (size - grown) / 2 - 3 + lift, grown, grown};
-            const float alpha = std::clamp(present, 0.0f, 1.0f);
-            if (item.icon) {
-                pictures.push_back({picture, 0, item.icon, alpha});
-            } else {
-                shapes.push_back({picture, grown * 0.28f, faded(theme::secondaryContainer, alpha)});
-                std::vector<Label>& labels = held ? scene.top.labels : scene.labels;
-                const std::string name = app ? app->name : "";
-                std::size_t end = 1;
-                while (end < name.size() && (static_cast<unsigned char>(name[end]) & 0xC0) == 0x80) ++end;
-                if (!name.empty())
-                    labels.push_back({picture, name.substr(0, end), {theme::fontText, grown * 0.5f, theme::weightBold, theme::onSecondaryContainer}, alpha});
-            }
-            if (app && !app->windows.empty()) {
-                // A dot for each window, a bar when the app has the focus.
-                const int dots = app->focused ? 1 : static_cast<int>(std::min<std::size_t>(3, app->windows.size()));
-                const float dot = app->focused ? 16.0f : 4.0f, spread = dot + 3;
-                float at = box.x + size / 2 - (static_cast<float>(dots) * spread - 3) / 2;
-                for (int i = 0; i < dots; ++i, at += spread)
-                    shapes.push_back({{at, box.y + size - 5, dot, 4}, 2, faded(app->focused ? theme::primary : theme::onSurfaceVariant, alpha)});
-            }
-            if (!item.leaving && !held) scene.hits.push_back({box, control});
-        };
-        for (const auto& [key, item] : items_)
-            if (key != dragKey_) draw(key, item, app_.dock().find(key));
-        if (const auto held = items_.find(dragKey_); !dragKey_.empty() && held != items_.end()) draw(dragKey_, held->second, app_.dock().find(dragKey_));
+    if (pointer_ && items_.contains(dragKey_)) {
+        state.held = dragKey_;
+        state.heldX = pointer_->x;
     }
 
     // The popup over an app.
-    const float popup = popup_.value();
-    const DockApp* app = app_.dock().find(popupKey_);
+    const DockApp* app = model.find(popupKey_);
     const auto anchor = items_.find(popupKey_);
-    if (popup > 0.01f && app && anchor != items_.end()) {
-        Layer& layer = scene.top;
-        const float alpha = std::clamp(popup, 0.0f, 1.0f);
-        const float centre = middle + anchor->second.x.target() + size / 2;
-        float width, height;
-        std::size_t shown = 0;
-        if (cards_) {
-            const auto fit = static_cast<std::size_t>(std::max(1.0f, (w - 32) / cardWidth));
-            shown = std::min(app->windows.size(), fit);
-            width = static_cast<float>(shown) * cardWidth + 2 * 6;
-            height = cardHeight + 12;
-        } else {
-            width = renderer.textWidth(app->name, textStyle(theme::onSurface)) + 28;
-            height = 32;
-        }
-        const float target = std::clamp(centre - width / 2, margin, std::max(margin, w - margin - width));
-        if (popupX_.value() < 0) popupX_.jump(target);
-        if (popupX_.target() != target) {
-            popupX_.setTarget(target);
-            requestRedraw();
-        }
-        const float slide = (1 - popup) * -10;
-        popupRect_ = {popupX_.value(), fromEdge(static_cast<float>(depth) + 6 + slide, height), width, height};
-        const Rect& box = popupRect_;
-        const float radius = cards_ ? 22 : 12;
-        layer.shapes.push_back({{box.x - 1, box.y - 1, box.width + 2, box.height + 2}, radius + 1, faded(theme::outlineVariant, 0.8f * alpha)});
-        layer.shapes.push_back({box, radius, faded(theme::surfaceContainerHigh, alpha)});
-        if (popupOpen_) scene.hits.push_back({box, {ControlKind::Panel}});
-        if (!cards_) {
-            layer.labels.push_back({box, app->name, textStyle(theme::onSurface), alpha});
-        }
-        for (std::size_t i = 0; i < shown; ++i) {
-            const auto& window = app->windows[i];
-            const Rect card{box.x + 6 + static_cast<float>(i) * cardWidth, box.y + 6, cardWidth, cardHeight};
-            const Control control{ControlKind::DockCard, window.address}, close{ControlKind::DockClose, window.address};
-            const float over = std::max(ui_.hoverAmount(control), ui_.hoverAmount(close));
-            if (over > 0.01f)
-                layer.shapes.push_back({card, 16, faded(theme::onSurface, (theme::hoverLayer * over + theme::pressLayer * ui_.pressAmount(control)) * alpha)});
-            const Rect title{card.x + cardPadding + 4, card.y + 4, card.width - 2 * cardPadding - 30, 30};
-            layer.labels.push_back({title, window.title.empty() ? app->name : window.title, textStyle(theme::onSurface, theme::textSm), alpha, true});
-            const Rect cross{card.x + card.width - cardPadding - 24, card.y + 7, 24, 24};
-            const float onCross = ui_.hoverAmount(close);
-            if (onCross > 0.01f) layer.shapes.push_back({cross, 12, faded(theme::errorContainer, onCross * alpha)});
-            layer.labels.push_back({cross, "\U000F0156", iconStyle(theme::mix(theme::onSurfaceVariant, theme::onErrorContainer, onCross), 14), alpha});
-            const Rect area{card.x + cardPadding, card.y + 38, shotWidth, shotHeight};
-            const auto shot = shots_.find(window.address);
-            if (shot != shots_.end() && shot->second.image) {
-                const float scale = std::min(area.width / shot->second.aspect, area.height);
-                const Rect picture{area.x + (area.width - scale * shot->second.aspect) / 2, area.y + (area.height - scale) / 2,
-                                   scale * shot->second.aspect, scale};
-                layer.pictures.push_back({picture, 8, shot->second.image, alpha});
-            } else {
-                layer.shapes.push_back({area, 10, faded(theme::surfaceContainerHighest, alpha)});
-                if (app->icon) layer.pictures.push_back({{area.x + (area.width - 52) / 2, area.y + (area.height - 52) / 2, 52, 52}, 0, app->icon, alpha});
+    if (popup_.value() <= 0.01f || !app || anchor == items_.end()) return state;
+    DockPopup popup{.shown = popup_.value(), .open = popupOpen_, .name = app->name, .icon = app->icon};
+    const float w = static_cast<float>(width_);
+    if (cards_) {
+        const auto fit = static_cast<std::size_t>(std::max(1.0f, (w - 32) / cardWidth));
+        for (const auto& window : app->windows | std::views::take(fit)) {
+            DockCard card{.address = window.address, .title = window.title.empty() ? app->name : window.title};
+            if (const auto shot = shots_.find(window.address); shot != shots_.end()) {
+                card.shot = shot->second.image;
+                card.aspect = shot->second.aspect;
             }
-            if (popupOpen_) {
-                scene.hits.push_back({card, control});
-                scene.hits.push_back({cross, close});
-            }
+            popup.cards.push_back(std::move(card));
         }
     }
-    return scene;
+    if (popup.cards.empty()) popup.nameWidth = renderer.textWidth(app->name, {theme::fontText, theme::textMd, theme::weightText, theme::onSurface});
+    const float middle = std::round(w / 2), centre = middle + anchor->second.x.target() + state.cell / 2;
+    const float target = std::clamp(centre - popup.width() / 2, margin, std::max(margin, w - margin - popup.width()));
+    if (popupX_.value() < 0) popupX_.jump(target);
+    if (popupX_.target() != target) {
+        popupX_.setTarget(target);
+        requestRedraw();
+    }
+    popup.x = popupX_.value();
+    state.popup = std::move(popup);
+    return state;
+}
+
+Scene Dock::layout(Renderer& renderer) {
+    DockScene drawn = layoutDock(static_cast<float>(width_), static_cast<float>(height_), gather(renderer), ui_);
+    panel_ = drawn.panel;
+    popupRect_ = drawn.popup;
+    return std::move(drawn.scene);
 }
 
 void Dock::laidOut() {
