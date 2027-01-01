@@ -323,75 +323,69 @@ Box PopupCards::app(const AudioStream& app, float there) {
 }
 
 // The devices to choose from, right under the ⋮ button that opened the list.
-void Builder::deviceList(const Rect& button, float opacity) {
-    const AudioState* audio = state.audio;
+void PopupCards::deviceList(const Rect& button, float opacity) {
+    const AudioState* audio = b.state.audio;
     if (!audio || !audio->connected) return;
-    const bool out = ui.devices() == Interaction::Devices::Output;
+    const bool out = b.ui.devices() == Interaction::Devices::Output;
     const std::vector<AudioDevice>& devices = out ? audio->outputs : audio->inputs;
     const std::string& chosen = out ? audio->defaultOutput : audio->defaultInput;
     const int count = static_cast<int>(devices.size());
     if (count == 0) return;
-    layer = &scene.deviceList;
+    b.layer = &b.scene.deviceList;
 
     // As many rows as fit between the button and the surface's edge.
     constexpr float pad = 6;
     const float y = button.y + button.height + 4;
-    const int fit = static_cast<int>((surfaceHeight - y - 2 * pad - 2) / listRow);
+    const int fit = static_cast<int>((b.surfaceHeight - y - 2 * pad - 2) / listRow);
     const int rows = std::min({count, listRows, std::max(fit, 1)});
-    scene.hiddenDevices = count - rows;
-    const int first = std::clamp(ui.deviceScroll(), 0, scene.hiddenDevices);
+    const int hidden = b.scene.hiddenDevices = count - rows;
+    const int first = std::clamp(b.ui.deviceScroll(), 0, hidden);
+    const bool live = b.ui.devicesOpen() && opacity > 0.5f;
     // It unrolls downwards from the button.
-    const float height = (2 * pad + rows * listRow) * lerp(0.7f, 1.0f, opacity);
-    const Rect list{button.x + button.width - listWidth, y, listWidth, height};
+    const float whole = 2 * pad + static_cast<float>(rows) * listRow;
+    const Rect list{button.x + button.width - listWidth, y, listWidth, whole * lerp(0.7f, 1.0f, opacity)};
 
-    // A thin outline sets it apart from the card underneath.
-    shapeOnScreen({list.x - 1, list.y - 1, list.width + 2, list.height + 2}, theme::shapeLg + 1,
-                  faded(theme::outlineVariant, opacity));
-    shapeOnScreen(list, theme::shapeLg, faded(theme::surfaceContainerHighest, opacity));
-    const bool live = ui.devicesOpen() && opacity > 0.5f;
-    if (live) {
-        scene.pills.push_back(list);  // it may reach beyond the panel
-        scene.popupPanels.push_back(list);  // and a click on it is not outside the popup
-        scene.hits.push_back({list, {ControlKind::DeviceList}});
+    std::vector<Box> choices;
+    for (const AudioDevice& device : devices | std::views::drop(first) | std::views::take(rows)) {
+        choices.push_back(choice(device, out, device.name == chosen, live).seen([this, list, opacity](const Rect& r) {
+            alpha = opacity * clamp01((list.y + list.height - r.y - r.height / 2) / 16);
+            return true;
+        }));
     }
-
-    for (int row = 0; row < rows; ++row) {
-        const AudioDevice& device = devices[first + row];
-        const bool selected = device.name == chosen;
-        const Rect rect{list.x + pad, list.y + pad + row * listRow, list.width - 2 * pad,
-                        listRow};
-        const float shownRow =
-            opacity * clamp01((list.y + list.height - rect.y - rect.height / 2) / 16);
-        const Control control{out ? ControlKind::OutputDevice : ControlKind::InputDevice,
-                              device.name};
-        const theme::Color color =
-            selected ? theme::secondaryContainer : theme::surfaceContainerHighest;
-        const theme::Color content =
-            selected ? theme::onSecondaryContainer : theme::onSurface;
-        const float radius = pressedRadius(control, theme::shapeMd, theme::shapeSm);
-        if (live) {
-            buttonOnScreen(control, rect, radius, faded(color, shownRow), content);
-        } else {
-            shapeOnScreen(rect, radius, faded(color, shownRow));
-        }
-        if (selected) {
-            label({rect.x + 6, rect.y, 20, rect.height}, theme::glyphCheck, icon(content),
-                  shownRow);
-        }
-        label({rect.x + 32, rect.y, listWidth - 2 * pad - 42, rect.height}, device.label,
-              text(selected ? theme::weightBold : theme::weightText, content, theme::textSm),
-              shownRow, true);
-    }
+    Box all = column(std::move(choices)).padded(pad).drawn([&](const Rect&) {
+        // A thin outline sets it apart from the card underneath.
+        shape({list.x - 1, list.y - 1, list.width + 2, list.height + 2}, theme::shapeLg + 1, faded(theme::outlineVariant, opacity));
+        shape(list, theme::shapeLg, faded(theme::surfaceContainerHighest, opacity));
+        if (!live) return;
+        b.scene.pills.push_back(list);        // it may reach beyond the panel
+        b.scene.popupPanels.push_back(list);  // and a click on it is not outside the popup
+        b.scene.hits.push_back({list, {ControlKind::DeviceList}});
+    });
+    all.fit(whole);
+    all.place({list.x, list.y, list.width, whole});
 
     // A scroll bar when there are more.
-    if (scene.hiddenDevices > 0) {
-        const float track = height - 2 * pad - 8;
-        const float thumb = track * rows / count;
-        const float at = (track - thumb) * first / scene.hiddenDevices;
-        shapeOnScreen({list.x + list.width - 4, list.y + pad + 4 + at, 2, thumb}, 1,
-                      faded(theme::outline, opacity));
+    if (hidden > 0) {
+        const float track = list.height - 2 * pad - 8;
+        const float thumb = track * static_cast<float>(rows) / static_cast<float>(count);
+        const float at = (track - thumb) * static_cast<float>(first) / static_cast<float>(hidden);
+        shape({list.x + list.width - 4, list.y + pad + 4 + at, 2, thumb}, 1, faded(theme::outline, opacity));
     }
-    layer = &scene.status;
+    b.layer = &b.scene.status;
+}
+
+Box PopupCards::choice(const AudioDevice& device, bool out, bool chosen, bool live) {
+    const Control control{out ? ControlKind::OutputDevice : ControlKind::InputDevice, device.name};
+    const theme::Color ink = chosen ? theme::onSecondaryContainer : theme::onSurface;
+    return row(chosen ? glyph(theme::glyphCheck, theme::iconMd, ink).wide(20) : Box().wide(20),
+               words(device.label, text(chosen ? theme::weightBold : theme::weightText, ink, theme::textSm)).grow())
+        .spaced(6).padded(0, 10, 0, 6).tall(listRow)
+        .drawn([this, control, ink, chosen, live](const Rect& r) {
+            const float radius = b.pressedRadius(control, theme::shapeMd, theme::shapeSm);
+            const theme::Color fill = faded(chosen ? theme::secondaryContainer : theme::surfaceContainerHighest, alpha);
+            if (live) b.buttonOnScreen(control, r, radius, fill, ink);
+            else shape(r, radius, fill);
+        });
 }
 
 // A volume slider in the same style as the progress bar, with a thicker track.

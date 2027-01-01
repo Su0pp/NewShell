@@ -360,7 +360,7 @@ void Builder::status(float fullWidth) {
         // The list of devices hangs from a button of a card, so that has to show first.
         const Rect& menu = ui.devices() == Interaction::Devices::Input ? cards.inputMenu : cards.outputMenu;
         const float list = clamp01(ui.deviceList()) * clamp01((open - 0.55f) / 0.35f);
-        if (list > 0 && ui.devices() != Interaction::Devices::None && menu.width > 0) deviceList(menu, list);
+        if (list > 0 && ui.devices() != Interaction::Devices::None && menu.width > 0) cards.deviceList(menu, list);
     }
     if (menuOpen > 0) {
         Box menu = cards.menu();
@@ -424,9 +424,7 @@ void Builder::centre(float barWidth, float sideWidth) {
     constexpr float meterSlot = centreMeterSlot;
     constexpr float inset = 8;    // card to panel edge
     constexpr float rowPad = 14;  // player row to panel sides
-    constexpr float bigCover = 132;
     constexpr float transportWidth = 3 * item + 2 * spacing;
-    constexpr float mediaPad = 12;
 
     // Without a player the calendar popup has no player row under it, and is as short as the month.
     const float withPlayer = clamp01(ui.mediaPresent());
@@ -444,13 +442,13 @@ void Builder::centre(float barWidth, float sideWidth) {
     // The large clock fills what the calendar leaves, so a wider popup grows the clock, not a gap.
     const float cardWidth = clockWidth - inset - 8 - calendarWidth - inset;
     // Only where it clears the pills at either side of the bar.
-    const bool lyricsFit = (barWidth - theme::mediaPopupWidth - lyricsAt.extraWidth) / 2 >=
+    const PlayerPlaces plain = plainPlayer(), lyric = lyricPlayer(state.lyricsBig);
+    const bool lyricsFit = (barWidth - lyric.width) / 2 >=
                            sideWidth + theme::pillGap;
     const float lyricsOpen = lyricsFit ? ui.lyrics() : 0.0f;
-    const float mediaHeight = theme::mediaPopupHeight + lyricsOpen * lyricsAt.extraHeight;
-    const float mediaRow = mediaHeight - rowBottom - item;
+    const float mediaHeight = lerp(plain.height, lyric.height, lyricsOpen);
     const float mediaWidth = std::max(
-        static_cast<float>(theme::mediaPopupWidth) + lyricsOpen * lyricsAt.extraWidth, closedWidth);
+        lerp(plain.width, lyric.width, lyricsOpen), closedWidth);
 
     // Skip it on screens too narrow to keep it clear of the side pills.
     const float widest = centreWidest;
@@ -576,7 +574,7 @@ void Builder::centre(float barWidth, float sideWidth) {
     const auto down = [&](float inMedia) {
         return whole(closedY + clock * (clockY - closedY) + media * (inMedia - closedY));
     };
-    const float rowY = down(mediaTop + mediaRow);
+    const float rowY = down(mediaTop + mediaHeight - rowBottom - item);
 
     // The calendar rides in on the panel's right edge, so it never sticks out,
     // and fades in once there is room beside the card. On the way to the player
@@ -598,7 +596,9 @@ void Builder::centre(float barWidth, float sideWidth) {
     constexpr float titleClosed = coverClosed + item + 8;
     const float previousClosed = titleClosed + titleWidth + 12 + slot;
     const float previousClock = panel.width - rowPad - transportWidth;
-    const float previousMedia = panel.width - mediaPad - transportWidth;
+    // With lyrics everything in the player popup has another place, which it goes to as they come.
+    const float split = clamp01(lyricsOpen);
+    PlayerPopup popup(*this, plain, lyric, split, shown, panel.x);
     // In the calendar popup the title follows the cover and the visualizer stands by the buttons.
     const float titleClock = rowPad + item + 12;
     const float titleRoomClock = previousClock - 12 - (slot > 0 ? meterWidth + 8 : 0.0f) - titleClock;
@@ -609,9 +609,8 @@ void Builder::centre(float barWidth, float sideWidth) {
     // either (only the player popup, if it was open when the player went away, keeps it).
     if (ui.mediaPresent() < 0.6f && media < 0.01f) return;
     const bool canOpen = now.available || ui.mediaOpen();
-    const float coverExtra = lyricsOpen * lyricsAt.extraCover;
-    const float coverSize = lerp(item, bigCover + coverExtra, media);
-    const Rect cover{across(coverClosed, rowPad, mediaPad), down(mediaTop + mediaPad),
+    const float coverSize = lerp(item, lerp(plain.cover.width, lyric.cover.width, lyricsOpen), media);
+    const Rect cover{across(coverClosed, rowPad, plain.cover.x), down(mediaTop + plain.cover.y),
                      coverSize, coverSize};
     const float coverRadius = lerp(theme::shapeSm, theme::shapeLg, toMedia);
     const Control coverControl{ControlKind::Cover};
@@ -692,36 +691,31 @@ void Builder::centre(float barWidth, float sideWidth) {
     };
     // Coming from the calendar on a bottom bar, the controls travel down past
     // the switcher, which waits until they are clear of it.
-    const float clearance =
-        rowY - (shown.y + lerp(switcherTop, 12, clamp01(lyricsOpen)) + item);
-    const float meterClearance =
-        rowY - (shown.y + lerp(largeTop, lyricsAt.stripMid - largeHeight / 2, clamp01(lyricsOpen)) + largeHeight);
-    const Fades fades{.heading = appear(0.55f, 0.35f, 110, 50),
-                      .progress = appear(0.6f, 0.35f, 160, 30),
-                      .players = appear(0.7f, 0.3f, 168, 24) * clamp01((clearance + 6) / 16),
-                      .meter = appear(0.65f, 0.35f, 120, 40) *
-                               clamp01((meterClearance + 6) / 16) * room};
-    // The progress bar stays at the panel's bottom edge.
-    const float progressY = shown.y + shown.height - rowBottom - item;
-    if (media > 0.5f) player(shown, panel.x, previousMedia, progressY, fades, lyricsOpen);
-    if (media > 0.5f && lyricsOpen > 0.02f) {
-        lyricColumn(shown, panel.x, progressY,
-                    fades.progress * clamp01((lyricsOpen - 0.35f) / 0.5f));
-    }
+    const auto clearOf = [&](Rect PlayerPlaces::*part) {
+        const Rect place = popup.between(part);
+        return clamp01((rowY - (shown.y + place.y + place.height) + 6) / 16);
+    };
+    const PlayerPopup::Shown parts{.heading = appear(0.55f, 0.35f, 110, 50),
+                                   .progress = appear(0.6f, 0.35f, 160, 30),
+                                   .players = appear(0.7f, 0.3f, 168, 24) * clearOf(&PlayerPlaces::players) *
+                                              clamp01(std::max(1 - 3 * split, 4 * split - 3)),  // it crosses the title on its way up
+                                   .meter = appear(0.65f, 0.35f, 120, 40) * clearOf(&PlayerPlaces::meter) * room};
+    // The pill may be wider than the popup, and on its way the panel is not yet as wide. Without lyrics the buttons keep to
+    // its right edge.
+    const float wider = (panel.width - plain.width) * (1 - split);
+    if (media > 0.5f) popup.draw(parts, wider);
+    if (media > 0.5f && lyricsOpen > 0.02f) popup.lyrics(parts.progress * clamp01((lyricsOpen - 0.55f) / 0.4f));
 
     // The buttons travel from the pill to the popup's bottom row, or with lyrics to a row of
     // their own under the cover, with shuffle and repeat beside them.
     // Not in the pill: there the buttons stay the size of the other items.
-    const float split = clamp01(lyricsOpen);
-    const float grown = split * clamp01(toMedia);
-    const auto transport = [&](const Control& control, int slot, float bandX, float bandSize,
-                               bool enabled, float radius, theme::Color color,
-                               theme::Color content, const char* glyph) {
+    const auto transport = [&](const Control& control, int slot, Rect PlayerPlaces::*part, bool enabled, float radius,
+                               theme::Color color, theme::Color content, const char* glyph) {
         const float offset = slot * (item + spacing);
-        const float size = lerp(item, bandSize, grown);
-        const float inMedia = lerp(previousMedia + offset, bandX, split);
-        const Rect rect{across(previousClosed + offset, previousClock + offset, inMedia),
-                        lerp(rowY, down(mediaTop + lyricsAt.stripMid - size / 2), split), size, size};
+        const Rect place = popup.between(part);
+        const float size = lerp(item, place.width, toMedia);
+        const Rect rect{across(previousClosed + offset, previousClock + offset, place.x + wider),
+                        down(mediaTop + place.y), size, size};
         if (enabled) {
             buttonOnScreen(control, rect, radius, color, content);
             label(rect, glyph, icon(content));
@@ -734,23 +728,25 @@ void Builder::centre(float barWidth, float sideWidth) {
     };
     const Control previous{ControlKind::Previous}, play{ControlKind::Play},
         next{ControlKind::Next};
-    transport(previous, 0, 54 + lyricsAt.buttons, 40, now.canPrevious,
+    transport(previous, 0, &PlayerPlaces::previous, now.canPrevious,
               pressedRadius(previous, full, theme::shapeSm), theme::surfaceContainerHighest,
               theme::onSurface, theme::glyphPrev);
     // Play is a toggle: round while paused, squarer while playing.
     const float playShape = lerp(full, theme::shapeSm, ui.playing());
-    transport(play, 1, 104 + lyricsAt.buttons, 48, now.canToggle,
+    transport(play, 1, &PlayerPlaces::play, now.canToggle,
               pressedRadius(play, playShape, theme::shapeXs), theme::primary, theme::onPrimary,
               now.playing ? theme::glyphPause : theme::glyphPlay);
-    transport(next, 2, 162 + lyricsAt.buttons, 40, now.canNext, pressedRadius(next, full, theme::shapeSm),
+    transport(next, 2, &PlayerPlaces::next, now.canNext, pressedRadius(next, full, theme::shapeSm),
               theme::surfaceContainerHighest, theme::onSurface, theme::glyphNext);
 
     // Shuffle and repeat, only with lyrics, where there is room for them.
-    const float extras = clamp01((lyricsOpen - 0.4f) / 0.5f) * fades.progress;
+    const float extras = clamp01((lyricsOpen - 0.4f) / 0.5f) * parts.progress;
     if (extras > 0.01f && media > 0.5f) {
-        const auto toggle = [&](const Control& control, float bandX, bool on, const char* glyph) {
-            constexpr float size = 32;
-            const Rect rect{panel.x + bandX, down(mediaTop + lyricsAt.stripMid - size / 2), size, size};
+        const auto toggle = [&](const Control& control, const Rect& place, Rect PlayerPlaces::*beside, bool on, const char* glyph) {
+            // As far from the button next to it as it will be, so that it comes along with that.
+            const Rect there = popup.between(beside), last = lyric.*beside;
+            const Rect rect{whole(panel.x + place.x + wider + (there.x + there.width / 2) - (last.x + last.width / 2)),
+                            down(mediaTop + place.y + (there.y + there.height / 2) - (last.y + last.height / 2)), place.width, place.height};
             const theme::Color tint = on ? theme::primary : theme::onSurfaceVariant;
             const theme::Color none{0, 0, 0, 0};
             if (extras > 0.5f) {
@@ -759,8 +755,8 @@ void Builder::centre(float barWidth, float sideWidth) {
             }
             label(rect, glyph, icon(tint), extras);
         };
-        toggle({ControlKind::Shuffle}, 12 + lyricsAt.buttons, now.shuffle, theme::glyphShuffle);
-        toggle({ControlKind::Repeat}, 212 + lyricsAt.buttons, now.repeat != 0,
+        toggle({ControlKind::Shuffle}, lyric.shuffle, &PlayerPlaces::previous, now.shuffle, theme::glyphShuffle);
+        toggle({ControlKind::Repeat}, lyric.repeat, &PlayerPlaces::next, now.repeat != 0,
                now.repeat == 2 ? theme::glyphRepeatOnce : theme::glyphRepeat);
     }
 }

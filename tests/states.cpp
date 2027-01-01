@@ -175,8 +175,10 @@ const std::vector<std::vector<int>>& marks() {
 
 struct BarOptions {
     std::string popup = {};  // "", "clock", "forecast", "hours", "agenda", "media", "volume", "battery", "tray", "submenu"
+    std::string from = {};   // the popup that was open before it
     bool bottom = false, media = true, lyrics = false, big = false, pillLyric = false, busy = true, other = false;
     int line = 5;      // the lyric being sung
+    bool lyricsLate = false;  // they come, or go, while the popup is already open
     float scale = 1;
     float settle = 0;  // seconds after the popup was asked for; 0: until it rests
 };
@@ -212,7 +214,7 @@ Scene bar(float width, float height, const BarOptions& o) {
     s.power = &power(o.other ? 1 : 0);
     s.appIcons[30] = picture(32);
     s.menu = &menu(!o.other);
-    if (o.lyrics) {
+    if (o.lyrics || o.lyricsLate) {
         s.lyrics = lyrics(o.line, !o.other);
         s.lyricRows = lyricRows();
         s.lyricsBig = o.big;
@@ -242,6 +244,10 @@ Scene bar(float width, float height, const BarOptions& o) {
     rest(ui);
     ui.setWorkspaceHover(o.busy);
     ui.setMenuHeight(trayMenuHeight(s.menu, {}));
+    if (o.from == "clock") {
+        click(ui, {ControlKind::Clock});
+        rest(ui);
+    }
     if (o.popup == "clock" || o.popup == "forecast" || o.popup == "hours" || o.popup == "agenda" || o.popup == "month") click(ui, {ControlKind::Clock});
     if (o.popup == "month") click(ui, {ControlKind::MonthNext});
     if (o.popup == "forecast" || o.popup == "hours") click(ui, {ControlKind::WeatherOpen});
@@ -256,6 +262,10 @@ Scene bar(float width, float height, const BarOptions& o) {
     if (o.popup == "battery") click(ui, {ControlKind::Battery});
     if (o.popup == "tray" || o.popup == "submenu") ui.openMenu("t0");
     if (o.popup == "submenu") click(ui, {ControlKind::TraySubmenu, "0"});
+    if (o.lyricsLate) {
+        rest(ui);
+        ui.setLyrics(!o.lyrics);
+    }
     if (o.settle > 0) {
         for (float t = 0; t < o.settle; t += 1.0f / 60) ui.advance(1.0f / 60);
     } else {
@@ -770,14 +780,26 @@ std::vector<View> allViews() {
 
 std::vector<Film> allFilms(float scale) {
     std::vector<Film> films;
-    for (const char* popup : {"clock", "media", "volume", "battery", "tray"}) {
-        Film film{std::format("{} at {}", popup, scale), {}};
+    struct Opening {
+        std::string name;
+        BarOptions options;
+        float width = 1264;
+    };
+    const std::vector<Opening> openings = {
+        {"clock", {.popup = "clock"}}, {"month sliding", {.popup = "month"}}, {"forecast", {.popup = "forecast"}}, {"volume", {.popup = "volume"}},
+        {"devices", {.popup = "devices"}}, {"battery", {.popup = "battery"}}, {"tray", {.popup = "tray"}},
+        {"media", {.popup = "media"}}, {"media, bottom", {.popup = "media", .bottom = true}}, {"media with lyrics", {.popup = "media", .lyrics = true}, 2544},
+        {"media with big lyrics, bottom", {.popup = "media", .bottom = true, .lyrics = true, .big = true}, 2544},
+        {"from the clock to media", {.popup = "media", .from = "clock"}, 2544}, {"from the clock to media, bottom", {.popup = "media", .from = "clock", .bottom = true}, 2544},
+        {"lyrics arriving", {.popup = "media", .lyricsLate = true}, 2544}, {"lyrics leaving", {.popup = "media", .lyrics = true, .lyricsLate = true}, 2544},
+    };
+    for (const Opening& one : openings) {
+        Film film{std::format("{} at {}", one.name, scale), {}};
         for (int frame = 1; frame <= 45; ++frame) {
-            BarOptions o;
-            o.popup = popup;
+            BarOptions o = one.options;
             o.scale = scale;
             o.settle = (static_cast<float>(frame) - 0.5f) / 60;
-            film.frames.push_back(bar(1264, 560, o));
+            film.frames.push_back(bar(one.width, 560, o));
         }
         films.push_back(std::move(film));
     }

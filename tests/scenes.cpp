@@ -29,9 +29,8 @@ void dump(std::ostream& out, const auto& l) {
             << words(t.style.color) << " / " << words(t.style.litColor) << ' ' << t.alignLeft << ' ' << t.text << '\n';
 }
 
-void dump(std::ostream& out, const View& view) {
-    const Scene s = view.layout();
-    out << "== " << view.name << '\n';
+void dump(std::ostream& out, const std::string& name, const Scene& s) {
+    out << "== " << name << '\n';
     dump(out, s);
     for (const Layer* layer : {&s.status, &s.deviceList, &s.top, &s.list, &s.over}) {
         out << "layer\n";
@@ -95,7 +94,9 @@ int main(int argc, char** argv) {
     const std::vector<View> views = allViews();
     if (argc == 3 && std::strcmp(argv[1], "--dump") == 0) {
         std::ofstream out(argv[2]);
-        for (const View& view : views) dump(out, view);
+        for (const View& view : views) dump(out, view.name, view.layout());
+        for (const Film& film : allFilms(1))
+            for (std::size_t i = 0; i < film.frames.size(); ++i) dump(out, std::format("film/{}/{}", film.name, i), film.frames[i]);
         return out ? 0 : 1;
     }
     for (const View& view : views) {

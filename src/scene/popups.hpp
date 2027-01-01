@@ -16,6 +16,9 @@ struct PopupCards : Widgets {
     // Puts them in the panel, which is open by so much. After fit().
     void place(const Box& cards, const Rect& panel, float opened);
 
+    // The devices to choose from, hanging from such a button.
+    void deviceList(const Rect& button, float opacity);
+
     // Where the buttons lie that the lists of devices hang from, once their cards show.
     Rect outputMenu{}, inputMenu{};
 
@@ -32,11 +35,51 @@ private:
     Box peripherals(const PowerState& power);
     Box profiles(const PowerState& power);
     Box device(AudioTarget::Kind kind);
+    Box choice(const AudioDevice& device, bool out, bool chosen, bool live);
     Box apps();
     Box app(const AudioStream& app, float there);
     Box volumeRow(const std::string& id, float loud, bool muted, const char* icon, theme::Color active, theme::Color rest, bool there);
     Box loudness(float loud, bool muted, bool there);
     Box mute(const std::string& id, bool muted, const char* glyph, bool enabled);
+};
+
+// Where everything in the player's popup lies, from its top left corner, once it is open.
+struct PlayerPlaces {
+    float width = 0, height = 0;
+    Rect cover{}, title{}, byline{}, players{}, meter{}, lyrics{};
+    Rect elapsed{}, progress{}, length{};
+    Rect previous{}, play{}, next{}, shuffle{}, repeat{};
+};
+// By itself, and with lyrics beside it: `big` is for monitors with the room.
+PlayerPlaces plainPlayer();
+PlayerPlaces lyricPlayer(bool big);
+
+// The player's popup, but for what comes along from the pill: the cover and the buttons.
+struct PlayerPopup : Widgets {
+    // How much of each part shows.
+    struct Shown {
+        float heading, progress, players, meter;
+    };
+
+    PlayerPopup(Builder& builder, const PlayerPlaces& without, const PlayerPlaces& with, float split, const Rect& panel, float left)
+        : Widgets(builder), plain(without), lyric(with), split(split), panel(panel), left(left) {}
+
+    // `wider` is how far the panel's right edge is from where the places have it.
+    void draw(const Shown& shown, float wider);
+    void lyrics(float opacity);
+
+    // A part on its way between its places without and with lyrics.
+    Rect between(Rect PlayerPlaces::*part) const;
+
+private:
+    const PlayerPlaces &plain, &lyric;
+    float split;  // how far the lyrics are there
+    Rect panel;   // on screen
+    float left;
+
+    Rect onScreen(Rect part) const { return {left + part.x, panel.y + part.y, part.width, part.height}; }
+    Box players();
+    Box resync();
 };
 
 // The month in the clock's popup, and a day's events or the forecast in its place. They are all the same size.

@@ -28,28 +28,8 @@ inline constexpr float padding = theme::pillPadding;
 inline constexpr float item = barHeight - 2 * padding;  // size of a round item in a pill
 inline constexpr float full = item / 2;  // radius of a fully round item
 inline constexpr float spacing = 4;
-inline constexpr float switcherTop = 116;  // the player switcher, below the panel's top
-// With lyrics the player popup grows: the left part a little wider and taller for a big cover and
-// the controls, and the lyrics column to its right. All offsets are from the plain popup's.
-// The cover is big on the left, the title, artist and album sit above the lyrics on the right,
-// and one strip along the bottom holds the controls, visualizer and player switcher.
-struct LyricsLayout {
-    float grown;                                      // how much bigger the cover is than on a narrow monitor
-    float textX = 264 + grown;                        // where the right-hand column starts
-    float textWidth = lyricWidth(grown > 0);
-    float extraWidth = textX + textWidth + 24 - theme::mediaPopupWidth;
-    float extraHeight = 168 + grown;
-    float extraCover = 100 + grown;                   // the cover is 232 then, or 292
-    float stripTop = 256 + grown;                     // the bottom strip's top, under the cover
-    float stripMid = 288 + grown;                     // the middle of the controls' row
-    float buttons = grown / 2;                        // the controls stay centred under the cover
-};
-
 inline constexpr float rowBottom = 12;      // under the open popups' bottom row
 inline constexpr float calendarWidth = 256;
-
-inline constexpr float largeTop = 70;  // below the panel's top
-inline constexpr float largeHeight = 40;
 
 // The tray menu popup.
 inline constexpr float menuWidth = theme::trayMenuWidth;
@@ -93,13 +73,6 @@ std::string percentage(float level);
 std::string duration(double seconds);
 
 // How visible each part of the player popup is.
-struct Fades {
-    float heading;   // title and artist
-    float progress;  // progress bar and times
-    float players;   // player switcher
-    float meter;     // visualizer
-};
-
 // The height of a romanized line under a lyric line: its rows and a little space above them.
 inline constexpr float romanGap = 5;
 constexpr float romanRoom(int rows, float row) { return rows > 0 ? static_cast<float>(rows) * row + romanGap : 0.0f; }
@@ -122,7 +95,6 @@ struct Builder {
     float surfaceHeight;
     Scene scene;
     Layer* layer = nullptr;  // where to draw; nullptr is the bottom one
-    LyricsLayout lyricsAt{state.lyricsBig ? 60.0f : 0.0f};
 
     std::vector<Shape>& shapes() { return layer ? layer->shapes : scene.shapes; }
     std::vector<Wave>& waves() { return layer ? layer->waves : scene.waves; }
@@ -192,14 +164,10 @@ struct Builder {
     void privacy(float fullWidth);
     float statusPillWidth() const;
     void trayIcons(float left);
-    void deviceList(const Rect& button, float opacity);
     void slider(const Rect& area, float level, bool muted, const Control& control,
                 theme::Color active, theme::Color rest, float thickness, float alpha,
                 bool enabled);
     void centre(float barWidth, float sideWidth);
-    void player(const Rect& shown, float left, float transportX, float rowY, const Fades& fades,
-                float lyricsOpen);
-    void lyricColumn(const Rect& shown, float left, float bottom, float opacity);
     void progress(const Rect& area, float fraction, bool known, bool seekable, float opacity,
                   theme::Color accent = theme::primary,
                   theme::Color rest = theme::secondaryContainer);

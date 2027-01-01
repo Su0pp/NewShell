@@ -1,5 +1,5 @@
 project('NewShell', ['cpp', 'c'],
-  version: '0.71.0',
+  version: '0.72.0',
   license: 'GPL-3.0-or-later',
   license_files: ['LICENSE'],
   meson_version: '>=1.1',
@@ -85,7 +85,7 @@ base_sources = files(
 sources = files(
   'src/app/capture.cpp', 'src/app/day.cpp', 'src/app/desktop.cpp', 'src/app/devices.cpp', 'src/app/look.cpp', 'src/app/modes.cpp',
   'src/app/music.cpp', 'src/app/popups.cpp', 'src/app/security.cpp',
-  'src/scene/bar.cpp', 'src/scene/bar_popups.cpp', 'src/scene/calendar.cpp', 'src/scene/capture.cpp',
+  'src/scene/bar.cpp', 'src/scene/bar_popups.cpp', 'src/scene/calendar.cpp', 'src/scene/player_popup.cpp', 'src/scene/capture.cpp',
   'src/scene/covers.cpp', 'src/scene/hub.cpp', 'src/scene/hub_pages.cpp', 'src/scene/launcher.cpp', 'src/scene/layout.cpp',
   'src/scene/notes.cpp', 'src/scene/osd.cpp', 'src/scene/overview.cpp', 'src/scene/picker.cpp',
   'src/scene/prompt.cpp', 'src/scene/song.cpp', 'src/scene/switcher.cpp', 'src/scene/widgets.cpp',
