@@ -11,7 +11,7 @@
 
 #include "capture.hpp"
 #include "keys.hpp"
-#include "layer.hpp"
+#include "shell_window.hpp"
 #include "resting.hpp"
 #include "spring.hpp"
 #include "wm.hpp"
@@ -72,7 +72,7 @@ private:
 }  // namespace share
 
 // The dialog. Whoever owns it takes answer() once it is there and deletes it when finished() is true.
-class SharePicker : public LayerWindow {
+class SharePicker : public ShellWindow {
 public:
     // `screens` are pictures of the monitors, taken before anything of the dialog was on them.
     SharePicker(App& app, wl_output* output, std::string outputName, share::Request request,
@@ -150,7 +150,7 @@ private:
 };
 
 // Drawing an area on one monitor. There is one on each, so that it can be drawn anywhere.
-class ShareArea : public LayerWindow {
+class ShareArea : public ShellWindow {
 public:
     ShareArea(App& app, wl_output* output, std::string outputName);
     const std::string& outputName() const { return outputName_; }

@@ -252,10 +252,6 @@ void App::dismissBars() {
 }
 
 void App::dismissPopups() {
-    if (greeter_) {
-        greeter_->escape();
-        return;
-    }
     if (lock_) {
         lock_->clear();
         return;
@@ -392,10 +388,6 @@ void App::keyboardMoved(const wl_surface* surface) {
 }
 
 void App::typed(const KeyPress& press) {
-    if (greeter_) {
-        greeter_->typed(press);
-        return;
-    }
     if (lock_) {
         lock_->typed(press);
         return;

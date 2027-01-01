@@ -558,6 +558,10 @@ NewShell greeter setup      # asks before it writes anything, and for sudo
 makes. It keeps the `config.toml` greetd had as `config.toml.before-newshell`. Run it again when the monitors or the layout
 have changed; the wallpaper and colours follow by themselves.
 
+The login screen is a program of its own, `newshell-greeter`, with only the libraries it takes to draw a window and ask for a
+password: an update that breaks one of the shell's other libraries does not keep you from logging in. A setup made before
+0.68 starts it through `NewShell`, which works but needs all of them; run `setup` again to change that.
+
 It does not switch the login screen on. It prints the commands for that, which depend on the display manager in use now:
 
 ```sh
@@ -698,7 +702,7 @@ Coming from **shell-new**, the old name: its folders are moved to the `newshell`
 | Path | Contents |
 |---|---|
 | `flake.nix`, `nix/` | the package and the NixOS module |
-| `src/app.*`, `src/loop.*` | Wayland connection, globals, monitors and the event loop |
+| `src/app.*`, `src/loop.*` | the shell itself, its monitors, and the event loop |
 | `src/app/` | what the shell does with its parts, by subject: devices, music, popups, pictures of the screen, and so on |
 | `src/links.*`, `src/drives.*`, `src/ddc.*`, `src/picker.*` | cables and VPNs, USB drives, monitor brightness, the colour picker |
 | `src/polkit.*`, `src/prompt.*`, `src/idle.*` | password prompts, and what happens when nobody is there |
@@ -706,10 +710,10 @@ Coming from **shell-new**, the old name: its folders are moved to the `newshell`
 | `src/files.*`, `src/camera.*` | the launcher's file search, and who has a camera open |
 | `src/scroll.*`, `src/stitch.*` | screenshots of whole pages, and putting their pieces together |
 | `src/phone.*` | the phone, through KDE Connect |
-| `src/greeter*.*` | the login screen, and its setup |
+| `src/greeter/` | the login screen, `newshell-greeter`, which is a program of its own, and its setup |
 | `src/share.*` | what an app may see of the screen, asked by the desktop portal |
 | `src/agenda.*`, `src/ical.*`, `src/when.*` | calendars: fetching and reminders, iCalendar files, and events written as text |
-| `src/window.*`, `src/layer.*` | what every surface is made of: its scale, its frames and the control under the pointer |
+| `src/host.*`, `src/window.*`, `src/layer.*` | what a program with windows is made of, and every surface: its scale, its frames and the control under the pointer |
 | `src/dock.*`, `src/desk*.*`, `src/menu.*` | the dock, the desktop and their menus |
 | `src/scene.hpp`, `src/scene/` | what each surface shows and where: one file for each, and `builder.*` with what they share |
 | `src/renderer.*`, `src/text.*`, `src/egl.*` | OpenGL drawing and text |

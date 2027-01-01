@@ -6,7 +6,7 @@
 #include <optional>
 #include <string>
 
-#include "layer.hpp"
+#include "shell_window.hpp"
 #include "spring.hpp"
 
 class App;
@@ -14,7 +14,7 @@ class App;
 // The card that announces a new song: it slides in beside the bar, on the
 // monitor that has the focus, stays a few seconds (while the pointer is on it,
 // as long as that lasts) and slides away. Only the card takes input.
-class SongCard : public LayerWindow {
+class SongCard : public ShellWindow {
 public:
     SongCard(App& app, wl_output* output, std::string outputName);
 

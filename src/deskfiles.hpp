@@ -9,9 +9,7 @@
 
 #include "art.hpp"
 #include "desktop.hpp"
-
-// A path as a file:// address.
-std::string fileUri(const std::string& path);
+#include "uri.hpp"
 
 // One thing in the desktop folder.
 struct DeskFile {

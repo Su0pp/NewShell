@@ -1,5 +1,5 @@
 project('NewShell', ['cpp', 'c'],
-  version: '0.67.0',
+  version: '0.68.0',
   license: 'GPL-3.0-or-later',
   license_files: ['LICENSE'],
   meson_version: '>=1.1',
@@ -73,37 +73,55 @@ foreach name, xml : protocol_xml
     command: [scanner, 'private-code', '@INPUT@', '@OUTPUT@'])
 endforeach
 
-# Everything but main() is a library of its own, so that the tests can use it too.
+# What a program with windows is made of: the connection to the compositor, drawing and the event loop. The login screen
+# needs only this, so that it has few libraries and comes up also when one of the shell's is broken.
+base_sources = files(
+  'src/backdrop.cpp', 'src/clock.cpp', 'src/egl.cpp', 'src/greeter/accounts.cpp', 'src/greeter/look.cpp', 'src/host.cpp',
+  'src/image.cpp', 'src/input.cpp', 'src/layer.cpp', 'src/loaders.cpp', 'src/loop.cpp', 'src/renderer.cpp',
+  'src/scene/builder.cpp', 'src/scene/controls.cpp', 'src/scene/lock.cpp', 'src/scene/player.cpp', 'src/spring.cpp',
+  'src/system.cpp', 'src/text.cpp', 'src/ui.cpp', 'src/window.cpp')
+
+# The shell. Everything but main() is a library of its own, so that the tests can use it too.
 sources = files(
   'src/app/capture.cpp', 'src/app/day.cpp', 'src/app/desktop.cpp', 'src/app/devices.cpp', 'src/app/look.cpp', 'src/app/modes.cpp',
   'src/app/music.cpp', 'src/app/popups.cpp', 'src/app/security.cpp',
-  'src/scene/bar.cpp', 'src/scene/bar_popups.cpp', 'src/scene/builder.cpp', 'src/scene/calendar.cpp', 'src/scene/capture.cpp',
-  'src/scene/controls.cpp', 'src/scene/covers.cpp', 'src/scene/hub.cpp', 'src/scene/hub_pages.cpp', 'src/scene/launcher.cpp',
-  'src/scene/lock.cpp', 'src/scene/notes.cpp', 'src/scene/osd.cpp', 'src/scene/overview.cpp', 'src/scene/picker.cpp',
-  'src/scene/player.cpp', 'src/scene/prompt.cpp', 'src/scene/song.cpp', 'src/scene/switcher.cpp',
-  'src/agenda.cpp', 'src/animated.cpp', 'src/app.cpp', 'src/art.cpp', 'src/audio.cpp', 'src/auth.cpp', 'src/backdrop.cpp',
+  'src/scene/bar.cpp', 'src/scene/bar_popups.cpp', 'src/scene/calendar.cpp', 'src/scene/capture.cpp',
+  'src/scene/covers.cpp', 'src/scene/hub.cpp', 'src/scene/hub_pages.cpp', 'src/scene/launcher.cpp',
+  'src/scene/notes.cpp', 'src/scene/osd.cpp', 'src/scene/overview.cpp', 'src/scene/picker.cpp',
+  'src/scene/prompt.cpp', 'src/scene/song.cpp', 'src/scene/switcher.cpp',
+  'src/agenda.cpp', 'src/animated.cpp', 'src/app.cpp', 'src/art.cpp', 'src/audio.cpp', 'src/auth.cpp',
   'src/backup.cpp', 'src/bar.cpp', 'src/bluetooth.cpp', 'src/calc.cpp', 'src/calendar.cpp', 'src/camera.cpp',
-  'src/capture.cpp', 'src/capture_overlay.cpp', 'src/catcher.cpp', 'src/cava.cpp', 'src/clipboard.cpp', 'src/clock.cpp',
+  'src/capture.cpp', 'src/capture_overlay.cpp', 'src/catcher.cpp', 'src/cava.cpp', 'src/clipboard.cpp',
   'src/colour.cpp', 'src/control.cpp', 'src/ddc.cpp', 'src/desk.cpp', 'src/deskfiles.cpp', 'src/desktop.cpp',
-  'src/displays.cpp', 'src/dmabuf.cpp', 'src/dock.cpp', 'src/drives.cpp', 'src/egl.cpp', 'src/emoji.cpp', 'src/files.cpp',
-  'src/gamehold.cpp', 'src/greeter.cpp', 'src/greeter_setup.cpp', 'src/hyprland.cpp', 'src/ical.cpp', 'src/icons.cpp',
-  'src/idle.cpp', 'src/input.cpp', 'src/launcher.cpp', 'src/layer.cpp', 'src/links.cpp', 'src/loop.cpp', 'src/lock.cpp', 'src/logind.cpp',
+  'src/displays.cpp', 'src/dmabuf.cpp', 'src/dock.cpp', 'src/drives.cpp', 'src/emoji.cpp', 'src/files.cpp',
+  'src/gamehold.cpp', 'src/greeter/setup.cpp', 'src/hyprland.cpp', 'src/ical.cpp', 'src/icons.cpp',
+  'src/idle.cpp', 'src/launcher.cpp', 'src/links.cpp', 'src/lock.cpp', 'src/logind.cpp',
   'src/lyrics.cpp', 'src/media.cpp', 'src/menu.cpp', 'src/niri.cpp', 'src/notifications.cpp', 'src/osd.cpp',
   'src/overview.cpp', 'src/palette.cpp', 'src/panel.cpp', 'src/phone.cpp', 'src/picker.cpp', 'src/polkit.cpp',
-  'src/power.cpp', 'src/prompt.cpp', 'src/recorder.cpp', 'src/renderer.cpp', 'src/resting.cpp', 'src/scroll.cpp',
-  'src/settings.cpp', 'src/settings_page.cpp', 'src/settings_window.cpp', 'src/share.cpp', 'src/songcard.cpp',
-  'src/spring.cpp', 'src/steamicons.cpp', 'src/stitch.cpp', 'src/sun.cpp', 'src/switcher.cpp', 'src/sysmon.cpp',
-  'src/system.cpp', 'src/text.cpp', 'src/toast.cpp', 'src/tray.cpp', 'src/ui.cpp', 'src/wallpapers.cpp', 'src/watch.cpp',
-  'src/weather.cpp', 'src/when.cpp', 'src/wifi.cpp', 'src/window.cpp', 'src/wm.cpp', 'src/words.cpp')
+  'src/power.cpp', 'src/prompt.cpp', 'src/recorder.cpp', 'src/resting.cpp', 'src/scroll.cpp',
+  'src/settings.cpp', 'src/settings_page.cpp', 'src/settings_window.cpp', 'src/share.cpp', 'src/shell_window.cpp', 'src/songcard.cpp',
+  'src/steamicons.cpp', 'src/stitch.cpp', 'src/sun.cpp', 'src/switcher.cpp', 'src/sysmon.cpp',
+  'src/toast.cpp', 'src/tray.cpp', 'src/wallpapers.cpp', 'src/watch.cpp',
+  'src/weather.cpp', 'src/when.cpp', 'src/wifi.cpp', 'src/wm.cpp', 'src/words.cpp')
 
-shell_dependencies = [wayland_client, wayland_egl, egl, gles, pangocairo, json, systemd, curl, pixbuf, gio,
-                      threads, pulse, xkbcommon, pam_dep, gbm, drm]
+base_dependencies = [wayland_client, wayland_egl, egl, gles, pangocairo, json, pixbuf, gio, threads, xkbcommon]
+shell_dependencies = base_dependencies + [systemd, curl, pulse, pam_dep, gbm, drm]
+# The headers of the shell's parts say what they look like to scene.hpp, which needs no more than their own headers.
+shell_headers = []
+foreach dependency : [systemd, curl, pulse, gbm, drm]
+  shell_headers += dependency.partial_dependency(compile_args: true, includes: true)
+endforeach
 
-library = static_library('newshell', sources, protocol_headers, protocol_code, dependencies: shell_dependencies)
-shell = declare_dependency(link_with: library, sources: protocol_headers, dependencies: shell_dependencies,
+base = static_library('newshell-base', base_sources, protocol_headers, protocol_code, dependencies: base_dependencies + shell_headers)
+library = static_library('newshell', sources, protocol_headers, link_with: base, dependencies: shell_dependencies)
+shell = declare_dependency(link_with: [library, base], sources: protocol_headers, dependencies: shell_dependencies,
   include_directories: include_directories('src'))
 
 newshell = executable('NewShell', 'src/main.cpp', dependencies: shell, install: true)
+
+# The login screen (see src/greeter/). Something in it that needs more than the base does not link.
+newshell_greeter = executable('newshell-greeter', 'src/greeter/main.cpp', 'src/greeter/greeter.cpp', 'src/greeter/greetd.cpp', protocol_headers,
+  link_with: base, dependencies: base_dependencies + shell_headers, install: true)
 
 # shell-new was its name before: the old name keeps working in existing configs.
 install_symlink('shell-new', install_dir: get_option('bindir'), pointing_to: 'NewShell')

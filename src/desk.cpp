@@ -92,7 +92,7 @@ struct Desk::DragPicture {
 };
 
 Desk::Desk(App& app, wl_output* output, std::string outputName)
-    : LayerWindow(app, output, ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM, "newshell-desktop"), outputName_(std::move(outputName)) {
+    : ShellWindow(app, output, ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM, "newshell-desktop"), outputName_(std::move(outputName)) {
     zwlr_layer_surface_v1_set_anchor(layer_, ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM |
                                                  ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT | ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT);
     keyboard(false);
@@ -102,7 +102,7 @@ Desk::Desk(App& app, wl_output* output, std::string outputName)
 Desk::~Desk() = default;
 
 KeyHold::KeyHold(App& app, wl_output* output, std::string outputName)
-    : LayerWindow(app, output, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "newshell-typing"), outputName_(std::move(outputName)) {
+    : ShellWindow(app, output, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "newshell-typing"), outputName_(std::move(outputName)) {
     place(everyEdge);
     takeKeyboard(true);
     map();

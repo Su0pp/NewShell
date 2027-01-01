@@ -31,12 +31,6 @@ Output::~Output() {
     desk.reset();
     catcher.reset();
     bar.reset();  // the surface must go before its monitor
-    if (!handle) return;
-    if (wl_output_get_version(handle) >= WL_OUTPUT_RELEASE_SINCE_VERSION) {
-        wl_output_release(handle);
-    } else {
-        wl_output_destroy(handle);
-    }
 }
 
 namespace {
@@ -86,76 +80,6 @@ void App::reloadState() {
     redrawAll();
 }
 
-// The compositor's globals, and what nothing works without.
-void App::connectDisplay() {
-    static const wl_registry_listener registryListener = {
-        .global = onGlobal,
-        .global_remove = onGlobalRemove,
-    };
-    registry_ = wl_display_get_registry(display_);
-    wl_registry_add_listener(registry_, &registryListener, this);
-
-    // First roundtrip lists the globals, second delivers monitor names.
-    if (wl_display_roundtrip(display_) < 0 || wl_display_roundtrip(display_) < 0)
-        throw std::runtime_error("lost the Wayland connection during startup");
-
-    if (input_) input_->attachClipboard(dataManager_);
-    if (!compositor_) throw std::runtime_error("compositor is too old or missing wl_compositor");
-    if (!layerShell_) throw std::runtime_error("compositor does not support wlr-layer-shell");
-}
-
-App::App(AsGreeter how) : atBottom_(false) {
-    display_ = wl_display_connect(nullptr);
-    if (!display_) throw std::runtime_error("cannot connect to a Wayland compositor");
-    if (pipe2(endPipe, O_CLOEXEC | O_NONBLOCK) != 0) endPipe[0] = -1;
-    try {
-        connectDisplay();
-        egl_ = std::make_unique<Egl>(display_);
-        backdrops_ = std::make_unique<Backdrops>();
-        if (how.preview) {
-            // Set up or not, it looks as it would now.
-            wm_ = WindowManager::connect();
-            wallpapers_ = std::make_unique<Wallpapers>();
-            wallpapers_->setMonitors(outputNames());
-            wallpapers_->startFollowing();
-            if (wallpapers_->takeSeed(themeSeed_)) haveThemeSeed_ = themeDirty_ = true;
-            syncTheme(true);
-        }
-        greeter_ = std::make_unique<Greeter>(*this, how.preview);
-        watchGreeter();
-        ready_ = true;
-    } catch (...) {
-        cleanup();
-        throw;
-    }
-}
-
-// The login screen waits for the compositor, the clock, greetd and the wallpaper, and nothing else.
-void App::watchGreeter() {
-    loop_.part<Clock>(clock_, [this](Clock& clock) {
-        clock.acknowledge();
-        greeter_->redraw();
-    });
-    loop_.service<Backdrops>(backdrops_, [this](Backdrops& backdrops) {
-        if (backdrops.collect()) greeter_->redraw();
-    });
-    loop_.service<Greeter>(greeter_, [](Greeter& greeter) { greeter.process(); });
-    loop_.wait([this] { return input_ ? input_->repeatTimeout() : -1; });
-    loop_.after([this] {
-        greeter_->tick();
-        if (input_) input_->repeatTick();
-    });
-}
-
-void App::greet() {
-    while (!greeter_->done()) round();
-    // greetd starts the session once its greeter is gone, and that is the compositor.
-    if (!greeter_->started()) return;
-    ucred who{};
-    socklen_t size = sizeof who;
-    if (getsockopt(wl_display_get_fd(display_), SOL_SOCKET, SO_PEERCRED, &who, &size) == 0 && who.pid > 1) kill(who.pid, SIGTERM);
-}
-
 App::App(bool atBottom) : atBottom_(atBottom) {
     // SIGUSR1 (pkill -USR1 NewShell) opens the wallpaper switcher. Blocked now, before any
     // thread exists, so that every thread has it blocked and it arrives on the descriptor.
@@ -191,6 +115,7 @@ App::App(bool atBottom) : atBottom_(atBottom) {
             errno = before;
         };
         for (const int which : {SIGTERM, SIGINT, SIGHUP}) sigaction(which, &action, nullptr);
+        endFd_ = endPipe[0];
     }
     recorder_ = std::make_unique<Recorder>();  // one that is already running is picked up
     if (std::getenv("NEWSHELL_TRACE") && !std::getenv("WAYLAND_DEBUG")) {
@@ -198,12 +123,11 @@ App::App(bool atBottom) : atBottom_(atBottom) {
         openTrace();
         setenv("WAYLAND_DEBUG", "client", 1);
     }
-    display_ = wl_display_connect(nullptr);
+    openDisplay();
     if (tracing) unsetenv("WAYLAND_DEBUG");  // programs started later must not inherit it
-    if (!display_) throw std::runtime_error("cannot connect to a Wayland compositor");
 
     try {
-        connectDisplay();
+        bindGlobals();
         egl_ = std::make_unique<Egl>(display_);
         if (dmabufManager_ && dmabufVersion_ >= 4) {
             dmabuf_ = std::make_unique<DmaBufSupport>(dmabufManager_, egl_->display());
@@ -281,7 +205,6 @@ App::~App() { cleanup(); }
 
 void App::cleanup() {
     if (look_.joinable()) look_.join();
-    greeter_.reset();
     idle_.reset();  // the screens come on, if they were off
     prompt_.reset();
     polkit_.reset();
@@ -331,26 +254,15 @@ void App::cleanup() {
     art_.reset();
     renderer_.reset();
     dmabuf_.reset();  // after every picture made of its buffers
-    egl_.reset();
-    if (fractionalManager_) wp_fractional_scale_manager_v1_destroy(fractionalManager_);
-    if (viewporter_) wp_viewporter_destroy(viewporter_);
     if (windowShell_) xdg_wm_base_destroy(windowShell_);
-    if (cursorShapes_) wp_cursor_shape_manager_v1_destroy(cursorShapes_);
-    if (focusGrabs_) hyprland_focus_grab_manager_v1_destroy(focusGrabs_);
     if (windowExports_) hyprland_toplevel_export_manager_v1_destroy(windowExports_);
     if (screencopy_) zwlr_screencopy_manager_v1_destroy(screencopy_);
     if (virtualPointers_) zwlr_virtual_pointer_manager_v1_destroy(virtualPointers_);
     if (dmabufManager_) zwp_linux_dmabuf_v1_destroy(dmabufManager_);
     if (idleNotifier_) ext_idle_notifier_v1_destroy(idleNotifier_);
-    if (outputPower_) zwlr_output_power_manager_v1_destroy(outputPower_);
     if (shm_) wl_shm_destroy(shm_);
     if (sessionLocks_) ext_session_lock_manager_v1_destroy(sessionLocks_);
-    if (dataManager_) wl_data_device_manager_destroy(dataManager_);
-    if (layerShell_) zwlr_layer_shell_v1_destroy(layerShell_);
-    if (compositor_) wl_compositor_destroy(compositor_);
-    if (registry_) wl_registry_destroy(registry_);
-    if (display_) wl_display_disconnect(display_);
-    display_ = nullptr;
+    closeDisplay();
     if (signalFd_ >= 0) close(signalFd_);
     signalFd_ = -1;
 }
@@ -363,7 +275,6 @@ Bar* App::barFor(const wl_surface* surface) const {
 }
 
 PointerTarget* App::targetFor(const wl_surface* surface) const {
-    if (greeter_) return greeter_->targetFor(surface);
     if (lock_) {
         if (PointerTarget* target = lock_->targetFor(surface)) return target;
     }
@@ -404,6 +315,14 @@ void App::watchRest() {
                     if (wm_ && wm_->handleEvents()) redrawSoon();
                 });
     loop_.before([this] {
+        if (tracing) {
+            static auto lastCheck = std::chrono::steady_clock::now();
+            const auto now = std::chrono::steady_clock::now();
+            if (now - lastCheck > std::chrono::seconds(5)) {
+                lastCheck = now;
+                rotateTrace();
+            }
+        }
         if (tray_ && tray_->process()) redrawSoon();
     });
     loop_.service(tray_);
@@ -422,71 +341,22 @@ void App::run() {
     while (true) round();
 }
 
-void App::redrawIfAsked() {
+void App::settle() {
     if (std::exchange(redraw_, false)) redrawAll();
 }
 
-void App::round() {
-    if (tracing) {
-        static auto lastCheck = std::chrono::steady_clock::now();
-        const auto now = std::chrono::steady_clock::now();
-        if (now - lastCheck > std::chrono::seconds(5)) {
-            lastCheck = now;
-            rotateTrace();
-        }
-    }
-    const auto lost = [] { throw std::runtime_error(std::format("Wayland connection closed: {}", std::strerror(errno))); };
-
-    // sd-bus may hold messages it has already read or still has to send, so the services get a turn before
-    // sleeping. This comes before preparing to read Wayland, because drawing must not happen in between.
-    loop_.runBefore();
-    redrawIfAsked();
-
-    // libwayland's protocol for polling its socket together with other things.
-    while (wl_display_prepare_read(display_) != 0) {
-        if (wl_display_dispatch_pending(display_) < 0) lost();
-    }
-    short waylandEvents = POLLIN;
-    if (wl_display_flush(display_) < 0) {
-        if (errno == EAGAIN) {
-            waylandEvents |= POLLOUT;  // send the rest once there is room
-        } else if (errno != EPIPE) {   // on EPIPE, read the compositor's reason first
-            wl_display_cancel_read(display_);
-            lost();
-        }
-    }
-    std::array<pollfd, 2> own{{{wl_display_get_fd(display_), waylandEvents, 0}, {endPipe[0], POLLIN, 0}}};
-    if (!loop_.sleep(own)) {
-        const int problem = errno;
-        wl_display_cancel_read(display_);
-        if (problem == EINTR) return;
-        throw std::runtime_error(std::format("poll failed: {}", std::strerror(problem)));
-    }
-    if (char which = 0; own[1].revents & POLLIN && read(endPipe[0], &which, 1) == 1) end(which);
-    if (own[0].revents & (POLLIN | POLLERR | POLLHUP)) {
-        if (wl_display_read_events(display_) < 0) lost();
-    } else {
-        wl_display_cancel_read(display_);
-    }
-    if (wl_display_dispatch_pending(display_) < 0) lost();
-
-    loop_.runArrived();
-    redrawIfAsked();
-    loop_.runAfter();
-    redrawIfAsked();
-}
-
 // Monitors that idling switched off come on again first; then it ends as the signal asks.
-void App::end(int signalNumber) {
-    wl_display_cancel_read(display_);
+void App::ended() {
+    char which = 0;
+    if (read(endPipe[0], &which, 1) != 1) return;
     idle_.reset();
     if (displays_) {
         displays_->goBack();  // a setup being tried is not left behind
         displays_->finish();
     }
     wl_display_roundtrip(display_);
-    signal(signalNumber, SIG_DFL);
-    raise(signalNumber);
+    signal(which, SIG_DFL);
+    raise(which);
 }
 
 // What key bindings and the command line ask for.
@@ -598,130 +468,73 @@ void App::redrawAll() {
     if (lock_) lock_->redraw();
 }
 
-void App::onGlobal(void* data, wl_registry* registry, std::uint32_t name, const char* interface,
-                   std::uint32_t version) {
-    auto& app = *static_cast<App*>(data);
-    const std::string_view iface = interface;
-    const auto bind = [&](const wl_interface* type, std::uint32_t wanted) {
-        return wl_registry_bind(registry, name, type, std::min(version, wanted));
+// What only the shell makes use of.
+void App::offered(std::string_view interface, std::uint32_t name, std::uint32_t version) {
+    const auto take = [&]<typename T>(T*& place, const wl_interface& type, std::uint32_t wanted) {
+        if (interface != type.name) return false;
+        place = static_cast<T*>(wl_registry_bind(registry_, name, &type, std::min(version, wanted)));
+        return true;
     };
-
-    if (iface == wl_compositor_interface.name) {
-        app.compositor_ = static_cast<wl_compositor*>(bind(&wl_compositor_interface, 6));
-    } else if (iface == zwlr_layer_shell_v1_interface.name) {
-        app.layerShell_ =
-            static_cast<zwlr_layer_shell_v1*>(bind(&zwlr_layer_shell_v1_interface, 4));
-    } else if (iface == wp_viewporter_interface.name) {
-        app.viewporter_ = static_cast<wp_viewporter*>(bind(&wp_viewporter_interface, 1));
-    } else if (iface == wp_fractional_scale_manager_v1_interface.name) {
-        app.fractionalManager_ = static_cast<wp_fractional_scale_manager_v1*>(
-            bind(&wp_fractional_scale_manager_v1_interface, 1));
-    } else if (iface == wp_cursor_shape_manager_v1_interface.name) {
-        app.cursorShapes_ = static_cast<wp_cursor_shape_manager_v1*>(
-            bind(&wp_cursor_shape_manager_v1_interface, 1));
-    } else if (iface == hyprland_focus_grab_manager_v1_interface.name) {
-        app.focusGrabs_ = static_cast<hyprland_focus_grab_manager_v1*>(
-            bind(&hyprland_focus_grab_manager_v1_interface, 1));
-    } else if (iface == wl_shm_interface.name) {
-        app.shm_ = static_cast<wl_shm*>(bind(&wl_shm_interface, 1));
-        app.shmFormats_.attach(app.shm_);
-    } else if (iface == hyprland_toplevel_export_manager_v1_interface.name) {
-        app.windowExports_ = static_cast<hyprland_toplevel_export_manager_v1*>(
-            bind(&hyprland_toplevel_export_manager_v1_interface, 2));
-    } else if (iface == zwp_linux_dmabuf_v1_interface.name) {
-        app.dmabufManager_ = static_cast<zwp_linux_dmabuf_v1*>(bind(&zwp_linux_dmabuf_v1_interface, 4));
-        app.dmabufVersion_ = std::min<std::uint32_t>(version, 4);
-    } else if (iface == zwlr_screencopy_manager_v1_interface.name) {
-        app.screencopy_ = static_cast<zwlr_screencopy_manager_v1*>(bind(&zwlr_screencopy_manager_v1_interface, 3));
-    } else if (iface == zwlr_virtual_pointer_manager_v1_interface.name && version >= 2) {
-        app.virtualPointers_ = static_cast<zwlr_virtual_pointer_manager_v1*>(bind(&zwlr_virtual_pointer_manager_v1_interface, 2));
-    } else if (iface == ext_session_lock_manager_v1_interface.name) {
-        app.sessionLocks_ = static_cast<ext_session_lock_manager_v1*>(
-            bind(&ext_session_lock_manager_v1_interface, 1));
-    } else if (iface == ext_idle_notifier_v1_interface.name) {
-        app.idleNotifier_ = static_cast<ext_idle_notifier_v1*>(bind(&ext_idle_notifier_v1_interface, 1));
-    } else if (iface == xdg_wm_base_interface.name) {
-        static const xdg_wm_base_listener shellListener = {
+    if (take(shm_, wl_shm_interface, 1)) shmFormats_.attach(shm_);
+    if (take(dmabufManager_, zwp_linux_dmabuf_v1_interface, 4)) dmabufVersion_ = std::min<std::uint32_t>(version, 4);
+    if (take(windowShell_, xdg_wm_base_interface, 5)) {
+        static const xdg_wm_base_listener listener = {
             .ping = [](void*, xdg_wm_base* shell, std::uint32_t serial) { xdg_wm_base_pong(shell, serial); },
         };
-        app.windowShell_ = static_cast<xdg_wm_base*>(bind(&xdg_wm_base_interface, 5));
-        xdg_wm_base_add_listener(app.windowShell_, &shellListener, nullptr);
-    } else if (iface == zwlr_output_power_manager_v1_interface.name) {
-        app.outputPower_ =
-            static_cast<zwlr_output_power_manager_v1*>(bind(&zwlr_output_power_manager_v1_interface, 1));
-    } else if (iface == wl_data_device_manager_interface.name) {
-        app.dataManager_ =
-            static_cast<wl_data_device_manager*>(bind(&wl_data_device_manager_interface, 3));
-    } else if (iface == wl_seat_interface.name && !app.input_) {
-        // Created now so it hears the seat's first events.
-        app.input_ = std::make_unique<Input>(
-            app, static_cast<wl_seat*>(bind(&wl_seat_interface, 5)));
-    } else if (iface == wl_output_interface.name) {
-        static const wl_output_listener outputListener = {
-            .geometry = [](void*, wl_output*, std::int32_t, std::int32_t, std::int32_t,
-                           std::int32_t, std::int32_t, const char*, const char*, std::int32_t) {},
-            .mode = [](void*, wl_output*, std::uint32_t, std::int32_t, std::int32_t,
-                       std::int32_t) {},
-            .done = [](void* d, wl_output*) { static_cast<Output*>(d)->app->monitorsChanged(); },
-            .scale = [](void*, wl_output*, std::int32_t) {},
-            .name = [](void* d, wl_output*, const char* n) { static_cast<Output*>(d)->name = n; },
-            .description = [](void*, wl_output*, const char*) {},
-        };
-        auto output = std::make_unique<Output>();
-        output->app = &app;
-        output->globalName = name;
-        output->handle = static_cast<wl_output*>(bind(&wl_output_interface, 4));
-        wl_output_add_listener(output->handle, &outputListener, output.get());
-        // A monitor plugged in later gets its bar immediately.
-        if (app.ready_ && !app.greeter_) {
-            output->catcher = std::make_unique<Catcher>(app, *output);
-            output->bar = std::make_unique<Bar>(app, *output);
-        }
-        if (app.lock_) app.lock_->addOutput(output->handle, output->name);
-        if (app.greeter_ && app.ready_) app.greeter_->addOutput(output->handle, output->name);
-        app.outputs_.push_back(std::move(output));
+        xdg_wm_base_add_listener(windowShell_, &listener, nullptr);
     }
+    take(windowExports_, hyprland_toplevel_export_manager_v1_interface, 2);
+    take(screencopy_, zwlr_screencopy_manager_v1_interface, 3);
+    if (version >= 2) take(virtualPointers_, zwlr_virtual_pointer_manager_v1_interface, 2);
+    take(sessionLocks_, ext_session_lock_manager_v1_interface, 1);
+    take(idleNotifier_, ext_idle_notifier_v1_interface, 1);
 }
 
-void App::onGlobalRemove(void* data, wl_registry*, std::uint32_t name) {
-    auto& app = *static_cast<App*>(data);
-    app.monitorsChanged();
-    std::erase_if(app.outputs_, [&app, name](const auto& output) {
-        if (output->globalName != name) return false;
+Monitor& App::newMonitor() { return *outputs_.emplace_back(std::make_unique<Output>()); }
+
+void App::monitorCame(Monitor& monitor) {
+    // One plugged in later gets its bar immediately.
+    if (ready_) {
+        auto& output = static_cast<Output&>(monitor);
+        output.catcher = std::make_unique<Catcher>(*this, output);
+        output.bar = std::make_unique<Bar>(*this, output);
+    }
+    if (lock_) lock_->addOutput(monitor.handle, monitor.name);
+}
+
+void App::monitorGone(std::uint32_t globalName) {
+    std::erase_if(outputs_, [this, globalName](const auto& output) {
+        if (output->globalName != globalName) return false;
         std::printf("%s: disconnected\n", output->name.c_str());
-        if (app.greeter_) {
-            app.greeter_->removeOutput(output->handle);
-            return true;
-        }
-        if (app.lock_) app.lock_->removeOutput(output->handle);
-        if (app.idle_) app.idle_->outputRemoved(output->handle);
-        if (app.prompt_ && app.prompt_->outputName() == output->name) app.prompt_.reset();
-        std::erase_if(app.pickers_, [&](const auto& picker) { return picker->outputName() == output->name; });
-        std::erase_if(app.pickFrames_, [&](const auto& frame) { return frame.first == output->name; });
+        if (lock_) lock_->removeOutput(output->handle);
+        if (idle_) idle_->outputRemoved(output->handle);
+        if (prompt_ && prompt_->outputName() == output->name) prompt_.reset();
+        std::erase_if(pickers_, [&](const auto& picker) { return picker->outputName() == output->name; });
+        std::erase_if(pickFrames_, [&](const auto& frame) { return frame.first == output->name; });
         // Drawing an area starts over from the dialog, which also brings the keyboard back.
-        if (std::ranges::any_of(app.shareAreas_, [&](const auto& area) { return area->outputName() == output->name; })) {
-            app.shareAreas_.clear();
-            if (app.share_ && app.share_->outputName() != output->name) app.share_->hide(false);
+        if (std::ranges::any_of(shareAreas_, [&](const auto& area) { return area->outputName() == output->name; })) {
+            shareAreas_.clear();
+            if (share_ && share_->outputName() != output->name) share_->hide(false);
         }
-        std::erase_if(app.shareFrames_, [&](const auto& frame) { return frame.first == output->name; });
-        if (app.share_ && app.share_->outputName() == output->name) app.endShare();
-        if (app.ddc_) app.ddc_->look();
-        if (app.menu_ && app.menu_->outputName() == output->name) app.menu_.reset();
-        if (app.typing_ && app.typing_->outputName() == output->name) {
-            app.deskState_.renaming.clear();
-            app.typing_.reset();
+        std::erase_if(shareFrames_, [&](const auto& frame) { return frame.first == output->name; });
+        if (share_ && share_->outputName() == output->name) endShare();
+        if (ddc_) ddc_->look();
+        if (menu_ && menu_->outputName() == output->name) menu_.reset();
+        if (typing_ && typing_->outputName() == output->name) {
+            deskState_.renaming.clear();
+            typing_.reset();
         }
-        if (app.deskKeyboard_ == output->name) app.deskKeyboard_.clear();
-        if (app.panel_ && app.panel_->outputName() == output->name) app.panel_.reset();
-        if (app.switcher_ && app.switcher_->outputName() == output->name) app.switcher_.reset();
-        if (app.overview_ && app.overview_->outputName() == output->name) app.overview_.reset();
-        if (app.capture_ && app.capture_->outputName() == output->name) app.capture_.reset();
-        if (app.scroll_ && app.scroll_->outputName() == output->name) app.scroll_.reset();
-        if (app.backdropCapture_ && app.backdropOutput_ == output->name) app.backdropCapture_.reset();
-        if (app.launcher_ && app.launcher_->outputName() == output->name) app.launcher_.reset();
-        if (app.toasts_ && app.toasts_->outputName() == output->name) app.toasts_.reset();
-        if (app.song_ && app.song_->outputName() == output->name) app.song_.reset();
-        if (app.osd_ && app.osd_->outputName() == output->name) app.osd_.reset();
+        if (deskKeyboard_ == output->name) deskKeyboard_.clear();
+        if (panel_ && panel_->outputName() == output->name) panel_.reset();
+        if (switcher_ && switcher_->outputName() == output->name) switcher_.reset();
+        if (overview_ && overview_->outputName() == output->name) overview_.reset();
+        if (capture_ && capture_->outputName() == output->name) capture_.reset();
+        if (scroll_ && scroll_->outputName() == output->name) scroll_.reset();
+        if (backdropCapture_ && backdropOutput_ == output->name) backdropCapture_.reset();
+        if (launcher_ && launcher_->outputName() == output->name) launcher_.reset();
+        if (toasts_ && toasts_->outputName() == output->name) toasts_.reset();
+        if (song_ && song_->outputName() == output->name) song_.reset();
+        if (osd_ && osd_->outputName() == output->name) osd_.reset();
         return true;
     });
 }

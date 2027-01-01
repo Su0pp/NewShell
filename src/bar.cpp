@@ -15,7 +15,7 @@
 #include "settings.hpp"
 
 Bar::Bar(App& app, Output& output)
-    : LayerWindow(app, output.handle, ZWLR_LAYER_SHELL_V1_LAYER_TOP, "newshell"), output_(output) {
+    : ShellWindow(app, output.handle, ZWLR_LAYER_SHELL_V1_LAYER_TOP, "newshell"), output_(output) {
     height_ = theme::surfaceHeight;
     const bool bottom = app_.atBottom();
     // As wide as the monitor, but for the margins.

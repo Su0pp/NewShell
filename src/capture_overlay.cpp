@@ -524,7 +524,7 @@ CaptureOverlay::CaptureOverlay(App& app, wl_output* output, std::string outputNa
                                std::vector<CaptureWindow> windows, bool record)
     // The name "capture" lets a layer rule (noanim) keep the compositor from fading it out of a picture taken
     // right after it closes.
-    : LayerWindow(app, output, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "capture"), outputName_(std::move(outputName)),
+    : ShellWindow(app, output, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "capture"), outputName_(std::move(outputName)),
       frozen_(std::move(frozen)), windows_(std::move(windows)) {
     const Settings& settings = Settings::get();
     copy_ = settings.captureCopy();

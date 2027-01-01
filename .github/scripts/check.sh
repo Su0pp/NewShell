@@ -7,6 +7,7 @@ DESTDIR=$root meson install -C build --no-rebuild
 cd "$root/usr/local/bin"
 ls -l
 test -x NewShell
+test -x newshell-greeter
 for link in shell-new newshell-share-picker; do
     [ "$(readlink "$link")" = NewShell ] || { echo "$link does not point to NewShell"; exit 1; }
 done

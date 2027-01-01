@@ -6,7 +6,7 @@
 #include <vector>
 
 #include "keys.hpp"
-#include "layer.hpp"
+#include "shell_window.hpp"
 #include "resting.hpp"
 #include "spring.hpp"
 
@@ -20,7 +20,7 @@ struct MenuEntry {
 
 // A menu at the pointer, for the dock and the desktop: over the whole monitor, so that a click anywhere else
 // closes it. Arrows, Enter and Escape work too.
-class ContextMenu : public LayerWindow {
+class ContextMenu : public ShellWindow {
 public:
     // `y` counts from the monitor's bottom edge when `fromBottom` is set; the menu then opens upwards.
     ContextMenu(App& app, wl_output* output, std::string outputName, float x, float y, bool fromBottom,

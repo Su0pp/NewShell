@@ -6,7 +6,7 @@
 #include "app.hpp"
 
 Prompt::Prompt(App& app, wl_output* output, std::string outputName)
-    : LayerWindow(app, output, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "newshell-prompt"), outputName_(std::move(outputName)) {
+    : ShellWindow(app, output, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "newshell-prompt"), outputName_(std::move(outputName)) {
     place(everyEdge);
     takeKeyboard(true);
     present_.setTarget(1.0f);

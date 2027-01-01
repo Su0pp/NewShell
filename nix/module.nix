@@ -22,7 +22,7 @@ let
     ;
 
   # The compositor of the login screen: the same as `NewShell greeter setup` writes elsewhere.
-  start = quit: "NewShell greeter 2>${home}/state/log; ${quit}";
+  start = quit: "newshell-greeter 2>${home}/state/log; ${quit}";
   hyprlandConfig = ''
     hl.monitor({ output = "", mode = "preferred", position = "auto", scale = "auto" })
     hl.config({

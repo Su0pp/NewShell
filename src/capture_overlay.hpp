@@ -9,7 +9,7 @@
 #include <vector>
 
 #include "keys.hpp"
-#include "layer.hpp"
+#include "shell_window.hpp"
 #include "scene.hpp"
 #include "spring.hpp"
 
@@ -90,7 +90,7 @@ struct CaptureWindow {
 // The capture overlay: the frozen screen, dimmed, where you pick what to capture (an area, a
 // window or the whole screen) and what happens to it. A screenshot is cut from the frozen picture,
 // so it is what was on screen when the overlay was asked for.
-class CaptureOverlay : public LayerWindow {
+class CaptureOverlay : public ShellWindow {
 public:
     // What was chosen, for the app to carry out once the overlay is gone.
     struct Request {

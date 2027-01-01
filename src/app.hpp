@@ -17,7 +17,6 @@
 #include "catcher.hpp"
 #include "cava.hpp"
 #include "clock.hpp"
-#include "egl.hpp"
 #include "gamehold.hpp"
 #include "displays.hpp"
 #include "desk.hpp"
@@ -27,15 +26,12 @@
 #include "scroll.hpp"
 #include "settings_window.hpp"
 #include "share.hpp"
-#include "greeter.hpp"
+#include "host.hpp"
 #include "config.hpp"
 #include "hyprland.hpp"
 #include "icons.hpp"
-#include "input.hpp"
 #include "launcher.hpp"
-#include "loop.hpp"
 #include "bluetooth.hpp"
-#include "keys.hpp"
 #include "agenda.hpp"
 #include "backdrop.hpp"
 #include "capture.hpp"
@@ -54,9 +50,6 @@
 #include "switcher.hpp"
 #include "wallpapers.hpp"
 #include "system.hpp"
-#include "target.hpp"
-#include "protocols.hpp"
-#include "renderer.hpp"
 #include "notifications.hpp"
 #include "palette.hpp"
 #include "power.hpp"
@@ -79,43 +72,23 @@
 #include "tray.hpp"
 
 // One connected monitor.
-struct Output {
-    class App* app = nullptr;
-    wl_output* handle = nullptr;
-    std::uint32_t globalName = 0;  // registry id, used when it is unplugged
-    std::string name = "output";   // e.g. "DP-1"
+struct Output : Monitor {
     std::unique_ptr<Bar> bar;
     std::unique_ptr<Dock> dock;
     std::unique_ptr<Desk> desk;
     std::unique_ptr<Catcher> catcher;  // takes a click anywhere while a bar popup is open
 
-    Output() = default;
-    Output(const Output&) = delete;
-    Output& operator=(const Output&) = delete;
-    ~Output();
+    ~Output() override;
 };
 
-// Owns the Wayland connection and keeps one bar per monitor.
-class App {
+// The shell: keeps one bar per monitor, and everything that opens from it.
+class App : public Host {
 public:
     explicit App(bool atBottom);
-    // The login screen instead of the shell (see greeter.hpp); greet() runs it.
-    struct AsGreeter {
-        bool preview = false;
-    };
-    explicit App(AsGreeter how);
-    void greet();
-    // The colours and wallpapers as they are now.
-    greeter::Look lookNow() const;
-    ~App();
-    App(const App&) = delete;
-    App& operator=(const App&) = delete;
+    ~App() override;
 
     void run();
 
-    wl_compositor* compositor() const { return compositor_; }
-    zwlr_layer_shell_v1* layerShell() const { return layerShell_; }
-    wp_viewporter* viewporter() const { return viewporter_; }
     xdg_wm_base* windowShell() const { return windowShell_; }
     // The settings window: opens it, or closes it when it has the keyboard already.
     void openSettings(bool toggle = false);
@@ -124,22 +97,15 @@ public:
     void settingChanged(const std::string& key);
     // Lets go of the monitors: the compositor's config sets them up again.
     void forgetDisplays();
-    void monitorsChanged() {
+    void monitorsChanged() override {
         if (displays_) displays_->lookSoon();
     }
     // The keyboard went to a surface of the shell, or away (nullptr).
-    void keyboardMoved(const wl_surface* surface);
-    wp_fractional_scale_manager_v1* fractionalScaleManager() const { return fractionalManager_; }
-    const Egl& egl() const { return *egl_; }
-    wp_cursor_shape_manager_v1* cursorShapeManager() const { return cursorShapes_; }
-    Input* input() const { return input_.get(); }  // nullptr without a seat
-    // nullptr outside Hyprland.
-    hyprland_focus_grab_manager_v1* focusGrabManager() const { return focusGrabs_; }
+    void keyboardMoved(const wl_surface* surface) override;
     // Closes the popups of every bar, and the control centre.
-    void dismissPopups();
+    void dismissPopups() override;
     // A key meant for a text field.
-    void typed(const KeyPress& press);
-    wl_display* display() const { return display_; }
+    void typed(const KeyPress& press) override;
     // The hub button's click: opens the control centre on that monitor, or closes it.
     void togglePanel(Output& output);
     void closePanel();
@@ -218,13 +184,11 @@ public:
     void lockReached();
     bool isLocked() const { return lock_ != nullptr; }
     ext_session_lock_manager_v1* sessionLockManager() const { return sessionLocks_; }
-    zwlr_output_power_manager_v1* outputPower() const { return outputPower_; }
     Backdrops& backdrops() { return *backdrops_; }
     // Every monitor's handle and name, for the lock screen.
     std::vector<std::pair<wl_output*, std::string>> outputHandles() const;
-    void flushDisplay() { if (display_) wl_display_flush(display_); }
     // Caps Lock or another modifier changed.
-    void modifiersChanged() { if (lock_) lock_->redraw(); }
+    void modifiersChanged() override { if (lock_) lock_->redraw(); }
     // The names of all monitors.
     std::vector<std::string> outputNames() const;
     // The song card leaves, as when a popup opens.
@@ -325,28 +289,17 @@ public:
     // The bar that owns this surface, or nullptr.
     Bar* barFor(const wl_surface* surface) const;
     // The bar or the panel that owns it, or nullptr.
-    PointerTarget* targetFor(const wl_surface* surface) const;
-    // Created on first use, so call it only with an EGL surface current.
-    Renderer& renderer() {
-        if (!renderer_) {
-            renderer_ = std::make_unique<Renderer>();
-            egl_->onSwap([this] { if (renderer_) renderer_->flush(); });
-        }
-        return *renderer_;
-    }
+    PointerTarget* targetFor(const wl_surface* surface) const override;
     bool atBottom() const { return atBottom_; }
     // Reads what a backup was restored over: settings, muted apps, wallpapers, launcher favourites.
     void reloadState();
 
 private:
     void cleanup();
-    // One round of the event loop: sleep until something happens, then handle it.
-    void round();
-    void end(int signalNumber);
+    void ended() override;
     void readSignals();
     void tickTrim();
     // Each part of the shell signs up for what it waits for; they are in src/app/, one file each.
-    Loop loop_;
     void watchSecurity();
     void watchDevices();
     void watchDay();
@@ -357,10 +310,9 @@ private:
     void watchDesktop();
     void watchCapture();
     void watchRest();
-    void watchGreeter();
     // The bars, the control centre and the rest once the parts have had their turns, however many of them ask for it.
     void redrawSoon() { redraw_ = true; }
-    void redrawIfAsked();
+    void settle() override;
     bool redraw_ = false;
     // The monitor with the focus, or else the first; nullptr without any.
     Output* focusedOutput() const;
@@ -431,23 +383,16 @@ private:
     void tickProgress();
     std::chrono::milliseconds currentTick() const;
 
-    static void onGlobal(void* data, wl_registry* registry, std::uint32_t name,
-                         const char* interface, std::uint32_t version);
-    static void onGlobalRemove(void* data, wl_registry* registry, std::uint32_t name);
+    Monitor& newMonitor() override;
+    void monitorCame(Monitor& monitor) override;
+    void monitorGone(std::uint32_t globalName) override;
+    void offered(std::string_view interface, std::uint32_t name, std::uint32_t version) override;
 
     bool atBottom_;
     bool lockPending_ = false;
     bool ready_ = false;  // true once the initial globals are bound
 
-    wl_display* display_ = nullptr;
-    wl_registry* registry_ = nullptr;
-    wl_compositor* compositor_ = nullptr;
-    zwlr_layer_shell_v1* layerShell_ = nullptr;
-    wp_viewporter* viewporter_ = nullptr;
     xdg_wm_base* windowShell_ = nullptr;
-    wp_fractional_scale_manager_v1* fractionalManager_ = nullptr;
-    wp_cursor_shape_manager_v1* cursorShapes_ = nullptr;
-    hyprland_focus_grab_manager_v1* focusGrabs_ = nullptr;
     ext_session_lock_manager_v1* sessionLocks_ = nullptr;
     wl_shm* shm_ = nullptr;
     ShmFormats shmFormats_;
@@ -456,8 +401,6 @@ private:
     hyprland_toplevel_export_manager_v1* windowExports_ = nullptr;
     zwlr_screencopy_manager_v1* screencopy_ = nullptr;
     zwlr_virtual_pointer_manager_v1* virtualPointers_ = nullptr;
-    wl_data_device_manager* dataManager_ = nullptr;  // for pasting
-    std::unique_ptr<Input> input_;  // the first seat's pointer
 
     Clock clock_;
     std::unique_ptr<WindowManager> wm_;
@@ -602,10 +545,7 @@ private:
     void tickIcons();
     std::unique_ptr<Idle> idle_;
     ext_idle_notifier_v1* idleNotifier_ = nullptr;
-    zwlr_output_power_manager_v1* outputPower_ = nullptr;
     std::unique_ptr<Logind> logind_;  // nullptr without a system bus
-    std::unique_ptr<Greeter> greeter_;  // instead of all of the shell
-    void connectDisplay();
     unsigned lookFor_ = 0;  // how the login screen was told to look
     std::string lookTheme_;
     std::thread look_;
@@ -641,7 +581,5 @@ private:
     std::unique_ptr<AppIcons> appIcons_;  // made when the first window needs one
     std::optional<std::chrono::steady_clock::time_point> nextTick_;
     std::chrono::steady_clock::time_point lastSync_;
-    std::unique_ptr<Egl> egl_;
-    std::unique_ptr<Renderer> renderer_;
     std::vector<std::unique_ptr<Output>> outputs_;
 };

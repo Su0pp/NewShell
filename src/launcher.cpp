@@ -268,7 +268,7 @@ double LauncherPrefs::frecency(const std::string& id) const {
 // ---- The launcher ---------------------------------------------------------------------
 
 Launcher::Launcher(App& app, wl_output* output, std::string outputName, std::string startQuery)
-    : LayerWindow(app, output, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "newshell-launcher"), outputName_(std::move(outputName)),
+    : ShellWindow(app, output, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "newshell-launcher"), outputName_(std::move(outputName)),
       query_(std::move(startQuery)), anchor_(query_.size()), caret_(query_.size()) {
     apps_ = scanApplications();
     app_.files().forget();

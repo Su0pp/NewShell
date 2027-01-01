@@ -106,9 +106,9 @@ void App::checkDevices() {
     deviceWarned_ = std::move(seen);
 }
 
-// The control centre's system card samples only while the panel is open.
+// The control centre's system card samples only while the panel is there, also on its way out.
 void App::checkSystem() {
-    if (!(panel_ && panel_->isOpen())) {
+    if (!panel_) {
         sysmon_.watch(false);
         return;
     }

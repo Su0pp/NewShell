@@ -9,7 +9,7 @@
 
 #include "deskfiles.hpp"
 #include "keys.hpp"
-#include "layer.hpp"
+#include "shell_window.hpp"
 
 // What is chosen on the desktop and the name being typed: one for all monitors.
 struct DeskState {
@@ -26,7 +26,7 @@ struct DeskState {
 
 // Holds the keyboard while a name is typed: compositors do not all give it to a surface below the windows. It
 // cannot be seen; a click anywhere is the end of the typing.
-class KeyHold : public LayerWindow {
+class KeyHold : public ShellWindow {
 public:
     KeyHold(App& app, wl_output* output, std::string outputName);
     const std::string& outputName() const { return outputName_; }
@@ -40,7 +40,7 @@ private:
 };
 
 // The icons on one monitor's desktop, above the wallpaper and below every window.
-class Desk : public LayerWindow {
+class Desk : public ShellWindow {
 public:
     Desk(App& app, wl_output* output, std::string outputName);
     ~Desk() override;

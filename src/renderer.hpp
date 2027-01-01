@@ -9,7 +9,7 @@
 #include <tuple>
 #include <vector>
 
-#include "art.hpp"
+#include "image.hpp"
 #include "text.hpp"
 #include "theme.hpp"
 

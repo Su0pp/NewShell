@@ -3,11 +3,9 @@
 
 #include <algorithm>
 #include <chrono>
-#include <cstring>
-#include <filesystem>
 #include <utility>
 
-#include "../animated.hpp"
+#include "../greeter/setup.hpp"
 #include "../settings.hpp"
 
 void App::watchLook() {
@@ -84,25 +82,6 @@ void App::checkWallpaperPlayers() {
     showOsd(event);
 }
 
-greeter::Look App::lookNow() const {
-    greeter::Look look;
-    const theme::Scheme scheme = theme::current();
-    look.colours.resize(sizeof scheme / sizeof(float));
-    std::memcpy(look.colours.data(), &scheme, sizeof scheme);
-    if (!wallpapers_) return look;
-    std::vector<std::string> monitors = outputNames();
-    monitors.emplace_back();
-    for (const std::string& name : monitors) {
-        const std::string path = wallpapers_->current(name);
-        if (path.empty()) continue;
-        // Of a video or a GIF the still picture.
-        std::error_code error;
-        const std::string poster = Animated::kindByName(path) == Animated::Kind::None ? "" : Animated::posterFile(path);
-        look.wallpapers[name] = !poster.empty() && std::filesystem::is_regular_file(poster, error) ? poster : path;
-    }
-    return look;
-}
-
 // Hands the colours and the wallpapers to the login screen, when there is one.
 void App::shareLook() {
     if (fading_ || !wallpapers_) return;
@@ -112,7 +91,7 @@ void App::shareLook() {
     lookFor_ = wallpapers_->revision();
     lookTheme_ = colours;
     if (!greeter::wantsLook()) return;
-    greeter::Look look = lookNow();
+    greeter::Look look = greeter::lookOf(*wallpapers_, outputNames());
     // Copying a big picture takes a moment.
     if (look_.joinable()) look_.join();
     look_ = std::thread([look = std::move(look)] { greeter::writeLook(look); });

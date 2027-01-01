@@ -5,7 +5,7 @@
 #include <optional>
 #include <string>
 
-#include "layer.hpp"
+#include "shell_window.hpp"
 #include "spring.hpp"
 
 class App;
@@ -24,7 +24,7 @@ struct OsdEvent {
 // The on-screen display: a pill near the bottom edge of the focused monitor for volume changes,
 // devices coming and going and the lock keys. It takes no input at all. It exists while it shows
 // or is leaving.
-class Osd : public LayerWindow {
+class Osd : public ShellWindow {
 public:
     Osd(App& app, wl_output* output, std::string outputName);
 

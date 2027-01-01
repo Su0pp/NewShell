@@ -301,7 +301,7 @@ void DockModel::pinAt(const std::string& key, std::size_t position) {
 // ---- One monitor's dock ---------------------------------------------------------------
 
 Dock::Dock(App& app, wl_output* output, std::string outputName, DockMode mode)
-    : LayerWindow(app, output, ZWLR_LAYER_SHELL_V1_LAYER_TOP, "newshell-dock"), outputName_(std::move(outputName)), mode_(mode),
+    : ShellWindow(app, output, ZWLR_LAYER_SHELL_V1_LAYER_TOP, "newshell-dock"), outputName_(std::move(outputName)), mode_(mode),
       top_(app.atBottom()) {
     zwlr_layer_surface_v1_set_anchor(layer_, static_cast<std::uint32_t>(top_ ? ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP : ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM));
     zwlr_layer_surface_v1_set_size(layer_, usualWidth, static_cast<std::uint32_t>(surfaceDepth));

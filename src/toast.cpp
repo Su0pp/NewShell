@@ -14,7 +14,7 @@ constexpr int edgeOffset = theme::barHeight + 2 * theme::barMargin - 4;
 }  // namespace
 
 Toasts::Toasts(App& app, wl_output* output, std::string outputName)
-    : LayerWindow(app, output, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "newshell-toast"), outputName_(std::move(outputName)) {
+    : ShellWindow(app, output, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "newshell-toast"), outputName_(std::move(outputName)) {
     width_ = static_cast<int>(hubSurfaceWidth);
     height_ = 600;
     const bool bottom = app_.atBottom();

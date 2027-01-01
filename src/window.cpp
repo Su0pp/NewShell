@@ -5,9 +5,9 @@
 
 #include <wayland-egl.h>
 
-#include "app.hpp"
+#include "host.hpp"
 
-Window::Window(App& app) : app_(app) {
+Window::Window(Host& host) : host_(host) {
     static const wl_surface_listener surfaceListener = {
         .enter = [](void*, wl_surface*, wl_output*) {},
         .leave = [](void*, wl_surface*, wl_output*) {},
@@ -24,12 +24,12 @@ Window::Window(App& app) : app_(app) {
             static_cast<Window*>(data)->setScale(scale120);
         },
     };
-    surface_ = wl_compositor_create_surface(app_.compositor());
+    surface_ = wl_compositor_create_surface(host_.compositor());
     wl_surface_add_listener(surface_, &surfaceListener, this);
-    if (app_.viewporter()) {
-        viewport_ = wp_viewporter_get_viewport(app_.viewporter(), surface_);
-        if (app_.fractionalScaleManager()) {
-            fractionalScale_ = wp_fractional_scale_manager_v1_get_fractional_scale(app_.fractionalScaleManager(), surface_);
+    if (host_.viewporter()) {
+        viewport_ = wp_viewporter_get_viewport(host_.viewporter(), surface_);
+        if (host_.fractionalScaleManager()) {
+            fractionalScale_ = wp_fractional_scale_manager_v1_get_fractional_scale(host_.fractionalScaleManager(), surface_);
             wp_fractional_scale_v1_add_listener(fractionalScale_, &fractionalListener, this);
         }
     }
@@ -42,7 +42,7 @@ Window::~Window() {
 
 void Window::release() {
     if (frame_) wl_callback_destroy(frame_);
-    if (eglSurface_ != EGL_NO_SURFACE) app_.egl().destroySurface(eglSurface_);
+    if (eglSurface_ != EGL_NO_SURFACE) host_.egl().destroySurface(eglSurface_);
     if (window_) wl_egl_window_destroy(window_);
     if (fractionalScale_) wp_fractional_scale_v1_destroy(fractionalScale_);
     if (viewport_) wp_viewport_destroy(viewport_);
@@ -112,13 +112,13 @@ void Window::draw() {
     if (!window_) {
         window_ = wl_egl_window_create(surface_, bufferWidth_, bufferHeight_);
         if (!window_) throw std::runtime_error("wl_egl_window_create failed");
-        eglSurface_ = app_.egl().createSurface(window_);
+        eglSurface_ = host_.egl().createSurface(window_);
     } else {
         // Before the surface is made current: the driver may pick the next buffer then, and it must already
         // have the new size.
         wl_egl_window_resize(window_, bufferWidth_, bufferHeight_, 0, 0);
     }
-    app_.egl().makeCurrent(eglSurface_);
+    host_.egl().makeCurrent(eglSurface_);
     static const wl_callback_listener frameListener = {
         .done = [](void* data, wl_callback* callback, std::uint32_t) {
             auto& self = *static_cast<Window*>(data);
@@ -141,25 +141,25 @@ void Window::draw() {
     if (seconds > 0) ui_.advance(seconds);
     advance(seconds);
 
-    Renderer& renderer = app_.renderer();
+    Renderer& renderer = host_.renderer();
     scene_ = layout(renderer);
     laidOut();
     // Things move under a pointer that does not.
     if (const std::optional<Control> beneath = under(); beneath && *beneath != ui_.hovered()) {
         ui_.hover(*beneath);
-        if (app_.input()) app_.input()->updateCursor();
+        if (host_.input()) host_.input()->updateCursor();
     }
     animating_ = ui_.moving() || moving();
 
     // Another window may have been drawn because of what happened here.
-    if (eglGetCurrentSurface(EGL_DRAW) != eglSurface_) app_.egl().makeCurrent(eglSurface_);
+    if (eglGetCurrentSurface(EGL_DRAW) != eglSurface_) host_.egl().makeCurrent(eglSurface_);
     renderer.begin(width_, height_, bufferWidth_, bufferHeight_);
     if (!empty) {
         underlay(renderer);
         paint(renderer);
     }
     const std::vector<EGLint> changed = damage();
-    app_.egl().swap(eglSurface_, changed);  // also commits the surface
+    host_.egl().swap(eglSurface_, changed);  // also commits the surface
     drawn_ = true;
     dirty_ = dirty_ || animating_;
 }

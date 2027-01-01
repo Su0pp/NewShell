@@ -14,7 +14,7 @@
 #include "hyprland.hpp"
 #include "keys.hpp"
 #include "resting.hpp"
-#include "layer.hpp"
+#include "shell_window.hpp"
 #include "scene.hpp"
 #include "spring.hpp"
 
@@ -71,7 +71,7 @@ private:
 // The application launcher: a layer-shell surface in the middle of a monitor with a search bar
 // over the installed apps. Type to filter, Up/Down/Tab to move, Enter to start, Escape to leave,
 // right-click (or the menu key) for the app menu.
-class Launcher : public LayerWindow {
+class Launcher : public ShellWindow {
 public:
     Launcher(App& app, wl_output* output, std::string outputName, std::string startQuery = "");
 

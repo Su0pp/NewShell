@@ -62,13 +62,6 @@ bool inNixStore(const std::string& path) {
 
 }  // namespace
 
-std::string fileUri(const std::string& path) {
-    gchar* uri = g_filename_to_uri(path.c_str(), nullptr, nullptr);
-    std::string out = uri ? uri : "";
-    g_free(uri);
-    return out;
-}
-
 DeskFolder::DeskFolder() {
     const std::string state = environment("XDG_STATE_HOME");
     stateFile_ = (state.empty() ? environment("HOME") + "/.local/state" : state) + "/newshell/desktop.json";

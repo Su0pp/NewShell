@@ -8,14 +8,14 @@
 #include <string>
 #include <vector>
 
-#include "layer.hpp"
+#include "shell_window.hpp"
 #include "scene.hpp"
 
 class App;
 struct Output;
 
 // The layer-shell surface on one monitor.
-class Bar : public LayerWindow {
+class Bar : public ShellWindow {
 public:
     Bar(App& app, Output& output);
 

@@ -1,14 +1,11 @@
 #include "greeter.hpp"
 
-#include <fcntl.h>
 #include <pwd.h>
+#include <signal.h>
 #include <sys/socket.h>
-#include <sys/stat.h>
-#include <sys/un.h>
 #include <unistd.h>
 
 #include <algorithm>
-#include <cerrno>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -16,279 +13,23 @@
 #include <ctime>
 #include <filesystem>
 #include <fstream>
-#include <iterator>
 #include <nlohmann/json.hpp>
-#include <set>
 #include <stdexcept>
 
-#include "app.hpp"
+#include "../layer.hpp"
+#include "../system.hpp"
+#include "files.hpp"
 
 namespace fs = std::filesystem;
 using Json = nlohmann::json;
 using namespace std::chrono_literals;
 
-namespace greeter {
-namespace {
-
-std::string env(const char* name) {
-    const char* value = std::getenv(name);
-    return value ? value : "";
-}
-
-std::string readAll(const std::string& path, std::size_t most) {
-    std::error_code error;
-    if (!fs::is_regular_file(path, error) || fs::file_size(path, error) > most) return {};
-    std::ifstream in(path, std::ios::binary);
-    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-}
-
-bool inPath(const std::string& program) {
-    if (program.starts_with('/')) return access(program.c_str(), X_OK) == 0;
-    std::string path = env("PATH");
-    if (path.empty()) path = "/usr/local/bin:/usr/bin:/bin";
-    for (std::size_t at = 0; at <= path.size();) {
-        const std::size_t end = std::min(path.find(':', at), path.size());
-        if (end > at && access((path.substr(at, end - at) + "/" + program).c_str(), X_OK) == 0) return true;
-        at = end + 1;
-    }
-    return false;
-}
-
-std::optional<Session> sessionFrom(const fs::path& path) {
-    std::ifstream in(path);
-    Session session;
-    session.id = path.stem().string();
-    bool inside = false, hidden = false;
-    std::string tryExec;
-    for (std::string line; std::getline(in, line);) {
-        if (line.ends_with('\r')) line.pop_back();
-        if (line.starts_with('[')) {
-            inside = line == "[Desktop Entry]";
-            continue;
-        }
-        const std::size_t equals = line.find('=');
-        if (!inside || equals == std::string::npos) continue;
-        std::string key = line.substr(0, equals), value = line.substr(equals + 1);
-        while (key.ends_with(' ')) key.pop_back();
-        while (value.starts_with(' ')) value.erase(0, 1);
-        if (key == "Name") session.name = value;
-        else if (key == "TryExec") tryExec = value;
-        else if (key == "Hidden" || key == "NoDisplay") hidden |= value == "true";
-        else if (key == "Exec") {
-            // Without the marks for files (%u and the like); "%%" is a percent sign.
-            for (std::size_t i = 0; i < value.size(); ++i) {
-                if (value[i] != '%') session.command += value[i];
-                else if (++i < value.size() && value[i] == '%') session.command += '%';
-            }
-        } else if (key == "DesktopNames") {
-            for (std::size_t at = 0; at < value.size();) {
-                const std::size_t end = std::min(value.find(';', at), value.size());
-                if (end > at) session.desktops.push_back(value.substr(at, end - at));
-                at = end + 1;
-            }
-        }
-    }
-    while (session.command.ends_with(' ')) session.command.pop_back();
-    if (hidden || session.command.empty() || (!tryExec.empty() && !inPath(tryExec))) return std::nullopt;
-    if (session.name.empty()) session.name = session.id;
-    if (session.desktops.empty()) session.desktops.push_back(session.id);
-    return session;
-}
-
-}  // namespace
-
-std::string folder() {
-    const std::string chosen = env("NEWSHELL_GREETER_DIR");
-    return chosen.empty() ? "/var/lib/newshell-greeter" : chosen;
-}
-
-std::vector<Account> accounts() {
-    std::vector<Account> out;
-    std::set<std::string> seen;
-    setpwent();
-    while (const passwd* entry = getpwent()) {
-        const std::string shell = entry->pw_shell ? entry->pw_shell : "";
-        if (entry->pw_uid < 1000 || entry->pw_uid >= 60000 || shell.ends_with("nologin") || shell.ends_with("/false")) continue;
-        std::string name = entry->pw_gecos ? entry->pw_gecos : "";
-        name.resize(std::min(name.find(','), name.size()));
-        if (!seen.insert(entry->pw_name).second) continue;
-        out.push_back({entry->pw_name, name.empty() ? entry->pw_name : name});
-        if (out.size() >= 200) break;
-    }
-    endpwent();
-    std::ranges::sort(out, {}, &Account::login);
-    return out;
-}
-
-std::vector<Session> sessions() {
-    std::string folders = env("NEWSHELL_SESSION_DIRS");
-    if (folders.empty()) {
-        std::string data = env("XDG_DATA_DIRS");
-        if (data.empty()) data = "/usr/local/share:/usr/share";
-        for (std::size_t at = 0; at < data.size();) {
-            const std::size_t end = std::min(data.find(':', at), data.size());
-            if (end > at) folders += data.substr(at, end - at) + "/wayland-sessions:";
-            at = end + 1;
-        }
-        folders += "/usr/local/share/wayland-sessions:/usr/share/wayland-sessions";
-    }
-    std::vector<Session> out;
-    std::set<std::string> seen;
-    for (std::size_t at = 0; at < folders.size();) {
-        const std::size_t end = std::min(folders.find(':', at), folders.size());
-        std::error_code error;
-        for (fs::directory_iterator it(folders.substr(at, end - at), error); !error && it != fs::directory_iterator(); it.increment(error)) {
-            // The first folder with a name has the say, also to hide one.
-            if (it->path().extension() != ".desktop" || !seen.insert(it->path().filename().string()).second) continue;
-            if (auto session = sessionFrom(it->path())) out.push_back(std::move(*session));
-        }
-        at = end + 1;
-    }
-    std::ranges::sort(out, {}, &Session::name);
-    return out;
-}
-
-// ---- How it looks --------------------------------------------------------------------------------------
-
-Look readLook() {
-    Look look;
-    const std::string base = folder() + "/look";
-    const Json json = Json::parse(readAll(base + "/look.json", 1 << 20), nullptr, false);
-    if (!json.is_object()) return look;
-    if (const auto list = json.find("colours"); list != json.end() && list->is_array())
-        for (const Json& one : *list) look.colours.push_back(one.is_number() ? std::clamp(one.get<float>(), 0.0f, 1.0f) : 0.0f);
-    if (const auto map = json.find("wallpapers"); map != json.end() && map->is_object())
-        for (const auto& [monitor, file] : map->items()) {
-            if (!file.is_string()) continue;
-            const std::string name = file.get<std::string>();
-            // Only files that lie there.
-            if (!name.empty() && name.find('/') == std::string::npos) look.wallpapers[monitor] = base + "/" + name;
-        }
-    return look;
-}
-
-bool wantsLook() { return access((folder() + "/look").c_str(), W_OK) == 0; }
-
-void writeLook(const Look& look) {
-    if (!wantsLook()) return;
-    const std::string base = folder() + "/look";
-    std::error_code error;
-    std::map<std::string, std::string> copies;  // a picture -> its copy
-    Json wallpapers = Json::object();
-    for (const auto& [monitor, shown] : look.wallpapers) {
-        const std::string& path = shown;
-        if (!fs::is_regular_file(path, error)) continue;
-        auto& copy = copies[path];
-        if (copy.empty()) {
-            struct stat info {};
-            if (stat(path.c_str(), &info) != 0) continue;
-            const std::size_t mark = std::hash<std::string>{}(path + "|" + std::to_string(info.st_mtim.tv_sec) + "|" + std::to_string(info.st_size));
-            char name[64];
-            std::snprintf(name, sizeof name, "wallpaper-%016zx", mark);
-            copy = name + fs::path(path).extension().string();
-            const std::string target = base + "/" + copy;
-            if (!fs::exists(target, error)) {
-                fs::copy_file(path, target + ".tmp", fs::copy_options::overwrite_existing, error);
-                if (error) {
-                    std::fprintf(stderr, "login screen: could not copy the wallpaper: %s\n", error.message().c_str());
-                    copy.clear();
-                    continue;
-                }
-                fs::permissions(target + ".tmp", fs::perms(0644), error);
-                fs::rename(target + ".tmp", target, error);
-            }
-        }
-        wallpapers[monitor] = copy;
-    }
-    const std::string target = base + "/look.json";
-    {
-        std::ofstream out(target + ".tmp", std::ios::trunc);
-        out << Json{{"colours", look.colours}, {"wallpapers", wallpapers}}.dump(1, ' ', false, Json::error_handler_t::replace) << "\n";
-        if (!out) return;
-    }
-    fs::permissions(target + ".tmp", fs::perms(0644), error);
-    fs::rename(target + ".tmp", target, error);
-    // Those of before go.
-    std::vector<fs::path> old;
-    for (fs::directory_iterator it(base, error); !error && it != fs::directory_iterator(); it.increment(error)) {
-        const std::string name = it->path().filename().string();
-        if (name.starts_with("wallpaper-") && std::ranges::none_of(copies, [&](const auto& copy) { return copy.second == name; })) old.push_back(it->path());
-    }
-    for (const fs::path& path : old) fs::remove(path, error);
-}
-
-// ---- The socket -----------------------------------------------------------------------------------------
-
-Connection::~Connection() {
-    if (fd_ >= 0) close(fd_);
-}
-
-bool Connection::open(const std::string& path) {
-    sockaddr_un to{};
-    to.sun_family = AF_UNIX;
-    if (path.empty() || path.size() >= sizeof to.sun_path) return false;
-    std::memcpy(to.sun_path, path.c_str(), path.size() + 1);
-    fd_ = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
-    if (fd_ >= 0 && connect(fd_, reinterpret_cast<const sockaddr*>(&to), sizeof to) == 0) {
-        fcntl(fd_, F_SETFL, fcntl(fd_, F_GETFL) | O_NONBLOCK);
-        return true;
-    }
-    if (fd_ >= 0) close(fd_);
-    fd_ = -1;
-    return false;
-}
-
-bool Connection::send(const std::string& json) {
-    if (fd_ < 0) return false;
-    const auto length = static_cast<std::uint32_t>(json.size());
-    std::string message(reinterpret_cast<const char*>(&length), sizeof length);
-    message.reserve(sizeof length + json.size());
-    message += json;
-    // A few hundred bytes to a reader that waits for them: they always fit.
-    const ssize_t sent = ::send(fd_, message.data(), message.size(), MSG_NOSIGNAL);
-    const bool whole = sent == static_cast<ssize_t>(message.size());
-    explicit_bzero(message.data(), message.size());
-    return whole;
-}
-
-std::vector<std::string> Connection::receive() {
-    std::vector<std::string> out;
-    if (fd_ < 0) return out;
-    char buffer[4096];
-    for (;;) {
-        const ssize_t n = read(fd_, buffer, sizeof buffer);
-        if (n > 0) {
-            read_.append(buffer, static_cast<std::size_t>(n));
-            continue;
-        }
-        if (n < 0 && errno == EINTR) continue;
-        if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) break;
-        close(fd_);
-        fd_ = -1;
-        break;
-    }
-    std::uint32_t length = 0;
-    while (read_.size() >= sizeof length) {
-        std::memcpy(&length, read_.data(), sizeof length);
-        if (length > (1U << 20)) {
-            read_.clear();
-            break;
-        }
-        if (read_.size() < sizeof length + length) break;
-        out.push_back(read_.substr(sizeof length, length));
-        read_.erase(0, sizeof length + length);
-    }
-    return out;
-}
-
-}  // namespace greeter
-
 // ---- One monitor's surface --------------------------------------------------------------------------------
 
 class Greeter::Surface : public LayerWindow {
 public:
-    Surface(Greeter& greeter, App& app, wl_output* output, std::string name)
-        : LayerWindow(app, output, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "newshell-greeter"), greeter_(greeter), output_(output), name_(std::move(name)) {
+    Surface(Greeter& greeter, wl_output* output, std::string name)
+        : LayerWindow(greeter, output, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "newshell-greeter"), greeter_(greeter), output_(output), name_(std::move(name)) {
         place(everyEdge);
         takeKeyboard(true);
         present_.setTarget(1.0f);
@@ -337,7 +78,7 @@ private:
             auto found = all.find(name_);
             if (found == all.end()) found = all.find("");
             if (found == all.end()) found = all.begin();
-            if (found != all.end()) backdrop_ = app_.backdrops().get(found->second, width_, height_);
+            if (found != all.end()) backdrop_ = greeter_.backdrops_.get(found->second, width_, height_);
             if (backdrop_) requestRedraw();
         }
         GreeterState state = greeter_.state();
@@ -361,7 +102,8 @@ private:
 
 // ---- The greeter --------------------------------------------------------------------------------------------
 
-Greeter::Greeter(App& app, bool preview) : app_(app), preview_(preview), accounts_(greeter::accounts()), sessions_(greeter::sessions()), look_(preview ? app.lookNow() : greeter::readLook()) {
+Greeter::Greeter(greeter::Look look, bool preview)
+    : preview_(preview), accounts_(greeter::accounts()), sessions_(greeter::sessions()), look_(std::move(look)) {
     if (!preview_) {
         if (!connection_.open(greeter::env("GREETD_SOCK")))
             throw std::runtime_error("greetd cannot be reached (it starts this; to see how it looks: NewShell greeter preview)");
@@ -383,12 +125,46 @@ Greeter::Greeter(App& app, bool preview) : app_(app), preview_(preview), account
         bad_ = true;
     }
     shake_.setTarget(0.0f);
-    for (const auto& [handle, name] : app_.outputHandles()) addOutput(handle, name);
+    openDisplay();
+    bindGlobals();
+    egl_ = std::make_unique<Egl>(display_);
+    ready_ = true;
+    for (const auto& monitor : monitors_) monitorCame(*monitor);
+    watch();
+}
+
+void Greeter::watch() {
+    loop_.part<Clock>(clock_, [this](Clock& clock) {
+        clock.acknowledge();
+        redraw();
+    });
+    loop_.part<Backdrops>(backdrops_, [this](Backdrops& backdrops) {
+        if (backdrops.collect()) redraw();
+    });
+    loop_.watch([this] { return Loop::Watch{connection_.fd()}; }, [this] { process(); });
+    loop_.wait([this] { return timeout(); });
+    loop_.wait([this] { return input_ ? input_->repeatTimeout() : -1; });
+    loop_.after([this] {
+        tick();
+        if (input_) input_->repeatTick();
+    });
+}
+
+void Greeter::run() {
+    while (!done_) round();
+    // greetd starts the session once its greeter is gone, and that is the compositor.
+    if (!started_) return;
+    ucred who{};
+    socklen_t size = sizeof who;
+    if (getsockopt(wl_display_get_fd(display_), SOL_SOCKET, SO_PEERCRED, &who, &size) == 0 && who.pid > 1) kill(who.pid, SIGTERM);
 }
 
 Greeter::~Greeter() {
     wipe();
+    surfaces_.clear();
     for (const auto& [output, power] : power_) zwlr_output_power_v1_destroy(power);
+    monitors_.clear();
+    closeDisplay();
 }
 
 PointerTarget* Greeter::targetFor(const wl_surface* surface) const {
@@ -397,16 +173,20 @@ PointerTarget* Greeter::targetFor(const wl_surface* surface) const {
     return nullptr;
 }
 
-void Greeter::addOutput(wl_output* output, const std::string& name) {
-    surfaces_.push_back(std::make_unique<Surface>(*this, app_, output, name));
+void Greeter::monitorCame(Monitor& monitor) {
+    if (ready_) surfaces_.push_back(std::make_unique<Surface>(*this, monitor.handle, monitor.name));
 }
 
-void Greeter::removeOutput(wl_output* output) {
+void Greeter::monitorGone(std::uint32_t globalName) {
+    const auto gone = std::ranges::find(monitors_, globalName, [](const auto& monitor) { return monitor->globalName; });
+    if (gone == monitors_.end()) return;
+    wl_output* output = (*gone)->handle;
     std::erase_if(surfaces_, [&](const auto& surface) { return surface->output() == output; });
     if (const auto found = power_.find(output); found != power_.end()) {
         zwlr_output_power_v1_destroy(found->second);
         power_.erase(found);
     }
+    monitors_.erase(gone);
     if (!surfaces_.empty()) surfaces_.front()->askForKeyboard();
 }
 
@@ -508,7 +288,7 @@ GreeterState Greeter::state() const {
     state.bad = bad_;
     if (step_ == Step::Checking && note_.empty()) state.note = "Checking\u2026";
     if (step_ == Step::Starting && !sessions_.empty()) state.note = "Starting " + sessions_[static_cast<std::size_t>(session_)].name + "\u2026";
-    state.capsLock = app_.input() && app_.input()->capsLock();
+    state.capsLock = input() && input()->capsLock();
     state.shake = shake_.value();
     state.session = sessions_.empty() ? "None" : sessions_[static_cast<std::size_t>(session_)].name;
     state.preview = preview_;
@@ -567,7 +347,7 @@ void Greeter::typed(const KeyPress& press) {
     redraw();
 }
 
-void Greeter::escape() {
+void Greeter::dismissPopups() {
     awake();
     if (open_ != Open::None) {
         open_ = Open::None;
@@ -809,7 +589,7 @@ int Greeter::timeout() const {
     const auto at = [&](std::chrono::steady_clock::time_point when) { next = next ? std::min(*next, when) : when; };
     if (pretend_) at(*pretend_);
     if (!armed_.empty()) at(armedAt_ + 3500ms);
-    if (!dark_ && app_.outputPower()) at(used_ + darkAfter);
+    if (!dark_ && outputPower()) at(used_ + darkAfter);
     if (!next) return -1;
     return static_cast<int>(std::max<std::int64_t>(0, std::chrono::ceil<std::chrono::milliseconds>(*next - now).count()));
 }
@@ -835,7 +615,7 @@ void Greeter::tick() {
         }
         redraw();
     }
-    if (!dark_ && !preview_ && app_.outputPower() && now - used_ >= darkAfter) screens(false);
+    if (!dark_ && !preview_ && outputPower() && now - used_ >= darkAfter) screens(false);
 }
 
 // The screens go off when nobody is there, and come on with the mouse or a key.
@@ -846,18 +626,18 @@ void Greeter::awake() {
 
 void Greeter::screens(bool on) {
     dark_ = !on;
-    if (!app_.outputPower()) return;
+    if (!outputPower()) return;
     static const zwlr_output_power_v1_listener listener = {
         .mode = [](void*, zwlr_output_power_v1*, std::uint32_t) {},
         .failed = [](void*, zwlr_output_power_v1*) {},
     };
-    for (const auto& [handle, name] : app_.outputHandles()) {
-        auto& power = power_[handle];
+    for (const auto& monitor : monitors_) {
+        auto& power = power_[monitor->handle];
         if (!power) {
-            power = zwlr_output_power_manager_v1_get_output_power(app_.outputPower(), handle);
+            power = zwlr_output_power_manager_v1_get_output_power(outputPower(), monitor->handle);
             zwlr_output_power_v1_add_listener(power, &listener, nullptr);
         }
         zwlr_output_power_v1_set_mode(power, on ? ZWLR_OUTPUT_POWER_V1_MODE_ON : ZWLR_OUTPUT_POWER_V1_MODE_OFF);
     }
-    app_.flushDisplay();
+    flushDisplay();
 }

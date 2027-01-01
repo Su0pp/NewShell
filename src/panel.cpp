@@ -21,7 +21,7 @@ constexpr int edgeOffset = theme::barHeight + 2 * theme::barMargin - 4;
 }  // namespace
 
 Panel::Panel(App& app, wl_output* output, std::string outputName)
-    : LayerWindow(app, output, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "newshell-panel"), outputName_(std::move(outputName)) {
+    : ShellWindow(app, output, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "newshell-panel"), outputName_(std::move(outputName)) {
     width_ = static_cast<int>(hubSurfaceWidth);
     height_ = 600;
     const bool bottom = app_.atBottom();
@@ -400,7 +400,7 @@ HubState Panel::gather() {
     state.caffeine = app_.caffeine();
     state.caffeineAvailable = app_.caffeineAvailable();
     state.notes = gatherNotes();
-    if (Settings::get().hubSystem() && isOpen()) {
+    if (Settings::get().hubSystem()) {
         app_.sysmon().watch(true);
         state.system = &app_.sysmon().stats();
     }

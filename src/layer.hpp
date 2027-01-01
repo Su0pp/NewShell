@@ -19,7 +19,7 @@ protected:
                                    edgeLeft = ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT, edgeRight = ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT,
                                    everyEdge = edgeTop | edgeBottom | edgeLeft | edgeRight;
 
-    LayerWindow(App& app, wl_output* output, zwlr_layer_shell_v1_layer layer, const char* name);
+    LayerWindow(Host& host, wl_output* output, zwlr_layer_shell_v1_layer layer, const char* name);
     // Which edges it holds on to, and its size: 0 is as far as the edges are apart. It lies over everything and keeps
     // no room for itself.
     void place(std::uint32_t edges, float width = 0, float height = 0);

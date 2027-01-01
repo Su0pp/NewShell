@@ -25,7 +25,7 @@ std::uint32_t milliseconds() {
 ScrollCapture::ScrollCapture(App& app, wl_output* output, std::string outputName, const Request& request, const Image& frozen,
                              Grab grab, zwlr_virtual_pointer_manager_v1* pointers)
     // The namespace of the screenshot overlay, so that a layer rule for one is a rule for both.
-    : LayerWindow(app, output, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "capture"), outputName_(std::move(outputName)), request_(request),
+    : ShellWindow(app, output, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "capture"), outputName_(std::move(outputName)), request_(request),
       grab_(std::move(grab)), pointers_(pointers), output_(output) {
     const int frozenHeight = frozen.height ? frozen.height : frozen.size;
     frameWidth_ = frozen.size;

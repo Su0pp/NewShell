@@ -25,7 +25,7 @@ constexpr float dragDistance = 12;
 }  // namespace
 
 Overview::Overview(App& app, wl_output* output, std::string outputName, std::shared_ptr<const Image> backdrop)
-    : LayerWindow(app, output, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "newshell-overview"), outputName_(std::move(outputName)),
+    : ShellWindow(app, output, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "newshell-overview"), outputName_(std::move(outputName)),
       backdrop_(std::move(backdrop)) {
     const Settings& settings = Settings::get();
     monitorOnly_ = settings.overviewMonitorOnly();

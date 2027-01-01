@@ -15,7 +15,7 @@ constexpr auto blink = 530ms;
 constexpr int leastWidth = 620, leastHeight = 420;
 }  // namespace
 
-SettingsWindow::SettingsWindow(App& app, int page) : Window(app), page_(page) {
+SettingsWindow::SettingsWindow(App& app, int page) : Window(app), app_(app), page_(page) {
     width_ = 1040;
     height_ = 760;
     static const xdg_surface_listener shellListener = {

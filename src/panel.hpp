@@ -10,7 +10,7 @@
 #include <utility>
 
 #include "keys.hpp"
-#include "layer.hpp"
+#include "shell_window.hpp"
 #include "scene.hpp"
 #include "spring.hpp"
 #include "system.hpp"
@@ -20,7 +20,7 @@ class App;
 // The control centre: a layer-shell surface of its own that slides in from the
 // right edge, beside the bar. It lives from the click on the bar's hub button
 // until its slide out has finished.
-class Panel : public LayerWindow {
+class Panel : public ShellWindow {
 public:
     Panel(App& app, wl_output* output, std::string outputName);
     ~Panel() override;

@@ -50,7 +50,6 @@ const AudioDevice* AudioState::input() const {
     return found == inputs.end() ? nullptr : &*found;
 }
 
-int percentOf(float level) { return static_cast<int>(std::lround(level * 100)); }
 
 float steppedLevel(float level, int percent) {
     const int now = percentOf(level);

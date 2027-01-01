@@ -5,7 +5,7 @@ Usage: clicks.py <NewShell> <mouse> <peer>. Needs sway, grim, wtype, wl-paste an
 sway has no window list the shell can read, so this also plays niri, with three windows that are not there.
 Where NEWSHELL_TEST_PICTURES names a folder, every step's screenshot is kept there.
 """
-import json, os, re, shutil, signal, socket, subprocess, sys, tempfile, threading, time
+import json, os, pwd, re, shutil, signal, socket, subprocess, sys, tempfile, threading, time
 
 WIDTH, HEIGHT = 1280, 900
 shell_path, mouse_path, peer_path = (os.path.abspath(p) for p in sys.argv[1:4])
@@ -463,11 +463,40 @@ def desktop(empty):
     expect("and closes it", lambda: Shot().differs(plain, everywhere) == 0)
 
 
+class Greetd(threading.Thread):
+    """greetd's side of a login: it asks for a password, which has to be "secret", and would start the session."""
+
+    def __init__(self, path):
+        super().__init__(daemon=True)
+        self.heard = []
+        self.server = socket.socket(socket.AF_UNIX)
+        self.server.bind(path)
+        self.server.listen(1)
+
+    def run(self):
+        client, _ = self.server.accept()
+        stream = client.makefile("rb")
+        while head := stream.read(4):
+            message = json.loads(stream.read(int.from_bytes(head, sys.byteorder)))
+            self.heard.append(message)
+            answer = {"type": "success"}
+            if message["type"] == "create_session":
+                answer = {"type": "auth_message", "auth_message_type": "secret", "auth_message": "Password: "}
+            elif message["type"] == "post_auth_message_response" and message.get("response") != "secret":
+                answer = {"type": "error", "error_type": "auth_error", "description": "wrong"}
+            text = json.dumps(answer).encode()
+            client.sendall(len(text).to_bytes(4, sys.byteorder) + text)
+
+
 def login(empty):
-    # The login screen, as it can be looked at from within a session.
     global shell
-    shell = subprocess.Popen([shell_path, "greeter", "preview"], env=env | {"WAYLAND_DEBUG": "client"}, stdout=open(work + "/shell.log", "w"), stderr=subprocess.STDOUT)
     everywhere = (100, 100, 1000, 700)
+
+    def start(words, more):
+        return subprocess.Popen([shell_path, "greeter", *words], env=env | {"WAYLAND_DEBUG": "client"} | more, stdout=open(work + "/shell.log", "w"), stderr=subprocess.STDOUT)
+
+    # The login screen, as it can be looked at from within a session.
+    shell = start(["preview"], {})
     expect("the login screen shows", lambda: Shot().differs(empty, everywhere) > 0.9, 30)
     rests("the login screen", 4)
     before = settled()
@@ -476,7 +505,36 @@ def login(empty):
     settled()
     shell.send_signal(signal.SIGTERM)
     shell.wait(10)
-    check("and ends when it is told to", True)
+    shell = None
+    expect("and ends when it is told to", lambda: Shot().differs(empty, everywhere) == 0)
+
+    # As greetd starts it, all the way to the session.
+    os.makedirs(work + "/greeter/state")
+    os.makedirs(work + "/sessions")
+    open(work + "/sessions/test.desktop", "w").write("[Desktop Entry]\nName=Test\nExec=the-session --now\nDesktopNames=Test\n")
+    greetd = Greetd(run + "/greetd")
+    greetd.start()
+    shell = start([], {"GREETD_SOCK": run + "/greetd", "NEWSHELL_GREETER_DIR": work + "/greeter", "NEWSHELL_SESSION_DIRS": work + "/sessions"})
+    expect("greetd's login screen shows", lambda: Shot().differs(empty, everywhere) > 0.9, 30)
+    settled()
+    people = [p for p in pwd.getpwall() if 1000 <= p.pw_uid < 60000 and not p.pw_shell.endswith(("nologin", "/false"))]
+    if not people:  # then it asks for a name first
+        keys("somebody")
+        keys("-k", "Return")
+    answers = lambda: [m.get("response") for m in greetd.heard if m["type"] == "post_auth_message_response"]
+    keys("wrong")
+    keys("-k", "Return")
+    expect("it asks greetd about a password", lambda: answers() == ["wrong"])
+    settled()
+    check("a wrong one starts nothing", shell.poll() is None and not any(m["type"] == "start_session" for m in greetd.heard))
+    keys("secret")
+    keys("-k", "Return")
+    code = shell.wait(10)
+    shell = None
+    check("the right one starts the session", code == 0 and answers()[-1] == "secret" and greetd.heard[-1].get("cmd") == ["the-session --now"])
+    check("for who was named", any(m.get("username") == (min(p.pw_name for p in people) if people else "somebody") for m in greetd.heard))
+    check("which it remembers", json.load(open(work + "/greeter/state/last.json"))["sessions"][""] == "test")
+    check("and the compositor goes, to make room for it", sway.wait(10) is not None)
 
 
 try:

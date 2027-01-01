@@ -6,14 +6,14 @@
 #include <string>
 
 #include "keys.hpp"
-#include "layer.hpp"
+#include "shell_window.hpp"
 #include "spring.hpp"
 
 class App;
 
 // The password prompt: a card in the middle of a dimmed monitor, shown while polkit waits for
 // someone to prove who they are.
-class Prompt : public LayerWindow {
+class Prompt : public ShellWindow {
 public:
     Prompt(App& app, wl_output* output, std::string outputName);
     ~Prompt() override;

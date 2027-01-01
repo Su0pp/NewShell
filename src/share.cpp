@@ -300,7 +300,7 @@ constexpr TabInfo tabInfo[] = {{"Windows", "\U000F05AF", "No windows are open"},
 
 SharePicker::SharePicker(App& app, wl_output* output, std::string outputName, share::Request request,
                          std::map<std::string, std::shared_ptr<const Image>> screens)
-    : LayerWindow(app, output, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "newshell-share"), outputName_(std::move(outputName)),
+    : ShellWindow(app, output, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "newshell-share"), outputName_(std::move(outputName)),
       resting_(app, outputName_), request_(std::move(request)), screens_(std::move(screens)), remember_(request_.remember) {
     if (request_.screens.empty())
         for (const auto& [handle, name] : app_.outputHandles()) request_.screens.push_back(name);
@@ -753,7 +753,7 @@ Scene SharePicker::layout(Renderer& renderer) {
 // ---- Drawing an area ---------------------------------------------------------------------------------------
 
 ShareArea::ShareArea(App& app, wl_output* output, std::string outputName)
-    : LayerWindow(app, output, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "newshell-share-area"), outputName_(std::move(outputName)) {
+    : ShellWindow(app, output, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "newshell-share-area"), outputName_(std::move(outputName)) {
     place(everyEdge);
     takeKeyboard(true);
     map();

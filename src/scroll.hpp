@@ -9,13 +9,13 @@
 
 #include "capture.hpp"
 #include "keys.hpp"
-#include "layer.hpp"
+#include "shell_window.hpp"
 #include "stitch.hpp"
 
 // A screenshot of something longer than the screen. The rest of the monitor is dimmed around the chosen area, which is
 // left open: what is under it is scrolled as always, by hand or by a virtual pointer, and every picture of it is added
 // to a tall one.
-class ScrollCapture : public LayerWindow {
+class ScrollCapture : public ShellWindow {
 public:
     struct Request {
         Rect area;                                   // in the monitor's logical pixels

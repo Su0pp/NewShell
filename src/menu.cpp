@@ -13,7 +13,7 @@ TextStyle entryStyle(bool danger) {
 
 ContextMenu::ContextMenu(App& app, wl_output* output, std::string outputName, float x, float y, bool fromBottom,
                          std::vector<MenuEntry> entries)
-    : LayerWindow(app, output, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "newshell-menu"), outputName_(std::move(outputName)), resting_(app, outputName_), x_(x), y_(y),
+    : ShellWindow(app, output, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "newshell-menu"), outputName_(std::move(outputName)), resting_(app, outputName_), x_(x), y_(y),
       fromBottom_(fromBottom), entries_(std::move(entries)) {
     place(everyEdge);
     takeKeyboard(true);

@@ -16,7 +16,7 @@ constexpr auto shownFor = std::chrono::milliseconds(3000);
 }  // namespace
 
 SongCard::SongCard(App& app, wl_output* output, std::string outputName)
-    : LayerWindow(app, output, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "newshell-song"), outputName_(std::move(outputName)) {
+    : ShellWindow(app, output, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "newshell-song"), outputName_(std::move(outputName)) {
     width_ = static_cast<int>(songCardWidth + 2 * songSurfaceMargin);
     height_ = static_cast<int>(songCardHeight + 2 * songSurfaceMargin);
     const bool bottom = app_.atBottom();

@@ -8,6 +8,7 @@
 
 #include <EGL/egl.h>
 
+#include "image.hpp"
 #include "protocols.hpp"
 
 struct gbm_device;
@@ -53,15 +54,6 @@ private:
     std::uint32_t offsets_[maxPlanes] = {};
     std::uint32_t strides_[maxPlanes] = {};
 };
-
-// Ids of buffers destroyed since the start, oldest first with their running number: a renderer
-// frees the textures it made of them (a texture keeps the GPU memory alive).
-struct DeadBuffers {
-    std::uint64_t next = 0;               // the number the next one gets
-    std::vector<std::uint64_t> ids;       // the most recent ones; ids[i] has number next - ids.size() + i
-};
-// The ids with a number from `since` on; `since` becomes the number to ask from next time.
-std::vector<std::uint64_t> deadBuffersSince(std::uint64_t& since);
 
 // Finds out which GPU the compositor draws on and which formats it can draw into, and allocates
 // buffers that both it and EGL can use.

@@ -7,7 +7,7 @@
 #include <string>
 #include <vector>
 
-#include "layer.hpp"
+#include "shell_window.hpp"
 #include "spring.hpp"
 
 class App;
@@ -15,7 +15,7 @@ class App;
 // The toasts: new notifications that slide in beside the bar, on the monitor
 // that has the focus. A layer-shell surface covers that edge, but only the
 // cards take input. It exists while any toast shows or is leaving.
-class Toasts : public LayerWindow {
+class Toasts : public ShellWindow {
 public:
     Toasts(App& app, wl_output* output, std::string outputName);
     ~Toasts() override;

@@ -11,7 +11,7 @@
 #include "capture.hpp"
 #include "hyprland.hpp"
 #include "keys.hpp"
-#include "layer.hpp"
+#include "shell_window.hpp"
 #include "scene.hpp"
 #include "spring.hpp"
 
@@ -20,7 +20,7 @@ class App;
 // The overview: a full-screen layer over a blurred picture of the desktop, with the workspaces
 // along the top and a live preview of each window below. Click a window to go to it, drag it onto
 // a workspace to move it, close it with the cross, Delete, Ctrl+W or a middle click; type to search.
-class Overview : public LayerWindow {
+class Overview : public ShellWindow {
 public:
     Overview(App& app, wl_output* output, std::string outputName, std::shared_ptr<const Image> backdrop);
     ~Overview() override;

@@ -9,7 +9,7 @@
 
 #include "capture.hpp"
 #include "desktop.hpp"
-#include "layer.hpp"
+#include "shell_window.hpp"
 #include "spring.hpp"
 #include "wm.hpp"
 
@@ -76,7 +76,7 @@ private:
 };
 
 // The dock of one monitor, at the edge the bar is not on.
-class Dock : public LayerWindow {
+class Dock : public ShellWindow {
 public:
     Dock(App& app, wl_output* output, std::string outputName, DockMode mode);
 

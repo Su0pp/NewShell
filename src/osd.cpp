@@ -16,7 +16,7 @@ constexpr int barClearance = theme::barHeight + 2 * theme::barMargin - 4;
 }  // namespace
 
 Osd::Osd(App& app, wl_output* output, std::string outputName)
-    : LayerWindow(app, output, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "newshell-osd"), outputName_(std::move(outputName)) {
+    : ShellWindow(app, output, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "newshell-osd"), outputName_(std::move(outputName)) {
     width_ = static_cast<int>(osdSurfaceWidth);
     height_ = static_cast<int>(osdSurfaceHeight);
     place(edgeBottom, osdSurfaceWidth, osdSurfaceHeight);

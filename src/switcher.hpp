@@ -8,7 +8,7 @@
 #include <vector>
 
 #include "keys.hpp"
-#include "layer.hpp"
+#include "shell_window.hpp"
 #include "scene.hpp"
 #include "spring.hpp"
 
@@ -17,7 +17,7 @@ class App;
 // The wallpaper switcher: a layer-shell surface along the bottom of a monitor with a
 // carousel of the pictures in the wallpaper folder. Type to search, arrow keys or the wheel to
 // move, Enter or a click on the middle picture to set it, Escape to leave.
-class Switcher : public LayerWindow {
+class Switcher : public ShellWindow {
 public:
     Switcher(App& app, wl_output* output, std::string outputName, std::vector<std::string> monitors);
 

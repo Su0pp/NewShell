@@ -13,7 +13,7 @@ void Picker::show(std::shared_ptr<const Image> frozen) {
 }
 
 Picker::Picker(App& app, wl_output* output, std::string outputName)
-    : LayerWindow(app, output, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "capture"), outputName_(std::move(outputName)) {
+    : ShellWindow(app, output, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "capture"), outputName_(std::move(outputName)) {
     place(everyEdge);
     takeKeyboard(true);
     map();

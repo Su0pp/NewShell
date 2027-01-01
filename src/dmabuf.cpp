@@ -17,41 +17,15 @@
 namespace {
 
 constexpr std::uint64_t modInvalid = 0x00ffffffffffffffULL;
-constexpr std::size_t deadKept = 1024;
-
-std::mutex deadLock;
-DeadBuffers dead;
-std::uint64_t lastId = 0;
-
-std::uint64_t nextBufferId() {
-    const std::lock_guard guard(deadLock);
-    return ++lastId + (std::uint64_t{1} << 62);  // far from the ids pictures from art.cpp get
-}
-
-void bury(std::uint64_t id) {
-    const std::lock_guard guard(deadLock);
-    dead.ids.push_back(id);
-    ++dead.next;
-    if (dead.ids.size() > deadKept) dead.ids.erase(dead.ids.begin(), dead.ids.begin() + (dead.ids.size() - deadKept));
-}
 
 }  // namespace
-
-std::vector<std::uint64_t> deadBuffersSince(std::uint64_t& since) {
-    const std::lock_guard guard(deadLock);
-    const std::uint64_t first = dead.next - dead.ids.size();
-    if (since < first) since = first;
-    std::vector<std::uint64_t> out(dead.ids.begin() + static_cast<std::ptrdiff_t>(since - first), dead.ids.end());
-    since = dead.next;
-    return out;
-}
 
 DmaBuffer::~DmaBuffer() {
     if (buffer_) wl_buffer_destroy(buffer_);
     for (int fd : fds_)
         if (fd >= 0) close(fd);
     if (bo_) gbm_bo_destroy(bo_);
-    if (id_) bury(id_);
+    if (id_) buryBuffer(id_);
 }
 
 // ---- Support ------------------------------------------------------------------------
@@ -237,6 +211,6 @@ std::shared_ptr<DmaBuffer> DmaBufSupport::allocate(int width, int height, std::u
     buffer->buffer_ = zwp_linux_buffer_params_v1_create_immed(params, width, height, format, 0);
     zwp_linux_buffer_params_v1_destroy(params);
     if (!buffer->buffer_) return nullptr;
-    buffer->id_ = nextBufferId();
+    buffer->id_ = newBufferId();
     return buffer;
 }

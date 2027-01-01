@@ -11,24 +11,7 @@
 #include <thread>
 #include <vector>
 
-class DmaBuffer;
-
-// A picture ready to upload: premultiplied RGBA. Square unless `height` is set. A window picture
-// can instead live in a GPU buffer (`dma`), with no pixels here.
-struct Image {
-    std::uint64_t id = 0;  // unique, for caching
-    // The same id with a newer version is the same picture changed (a live window): the
-    // renderer replaces what it holds instead of making a new texture.
-    std::uint64_t version = 0;
-    int size = 0;          // width in pixels, and the height of a square one
-    int height = 0;        // 0 for a square picture
-    std::vector<unsigned char> pixels;
-    std::shared_ptr<const DmaBuffer> dma;  // the picture is this buffer, not `pixels`
-    bool flipped = false;                  // rows run bottom to top (only for `dma`)
-};
-
-// A number no other picture has.
-std::uint64_t newImageId();
+#include "image.hpp"
 
 // Fetches and decodes cover art on a worker thread, so a slow server never
 // stalls the shell. Accepts file, http, https and data URLs.

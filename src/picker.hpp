@@ -8,13 +8,13 @@
 #include "art.hpp"
 #include "colour.hpp"
 #include "keys.hpp"
-#include "layer.hpp"
+#include "shell_window.hpp"
 
 class App;
 
 // The colour picker on one monitor: a still picture of it with a magnifier that follows the pointer.
 // There is one on every monitor, so the pointer can go to any of them.
-class Picker : public LayerWindow {
+class Picker : public ShellWindow {
 public:
     // Starts out invisible, only hiding the mouse cursor, so that the cursor is not in the picture
     // that show() is given.

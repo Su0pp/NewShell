@@ -1,4 +1,5 @@
-// `NewShell greeter …`: the login screen itself, a preview of it, and setting it up with greetd.
+// `NewShell greeter …`: a preview of the login screen, and setting it up with greetd. The login screen itself is a program
+// of its own, newshell-greeter.
 //
 // Setting up has two halves. The first runs as the user and looks at how the session is set up (keyboard, monitors,
 // which compositor); it checks the compositor's config before anything is changed. The second runs with sudo, takes
@@ -11,7 +12,7 @@
 
 #include <algorithm>
 #include <cctype>
-#include <csignal>
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -23,20 +24,21 @@
 #include <nlohmann/json.hpp>
 #include <string_view>
 
-#include "app.hpp"
-#include "control.hpp"
-#include "greeter.hpp"
+#include "../control.hpp"
+#include "../animated.hpp"
+#include "../palette.hpp"
+#include "../settings.hpp"
+#include "../wallpapers.hpp"
+#include "../wm.hpp"
+#include "accounts.hpp"
+#include "files.hpp"
+#include "setup.hpp"
 
 namespace fs = std::filesystem;
 using Json = nlohmann::json;
 
 namespace greeter {
 namespace {
-
-std::string env(const char* name) {
-    const char* value = std::getenv(name);
-    return value ? value : "";
-}
 
 // In front of the system's paths, for the tests.
 std::string root(const std::string& path) { return env("NEWSHELL_GREETER_ROOT") + path; }
@@ -54,11 +56,6 @@ bool onNixos() {
 int fail(const std::string& why) {
     std::fprintf(stderr, "%s\n", why.c_str());
     return EXIT_FAILURE;
-}
-
-std::string readAll(const std::string& path) {
-    std::ifstream in(path, std::ios::binary);
-    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
 }
 
 bool writeAll(const std::string& path, const std::string& text) {
@@ -127,6 +124,9 @@ std::string ownPath(std::string& problem) {
     return path.string();
 }
 
+// The login screen's own program, which lies beside this one.
+std::string greeterPath(const std::string& program) { return (fs::path(program).parent_path() / "newshell-greeter").string(); }
+
 // Only what names of layouts and connectors are made of gets into the files.
 bool plain(const std::string& text) {
     return text.size() < 200 && std::ranges::all_of(text, [](unsigned char c) { return std::isalnum(c) || std::strchr("-_,:+().@/ ", c); }) &&
@@ -146,7 +146,7 @@ double amount(const Json& json, const char* key, double least, double most, doub
 
 // The greeter, and the end of the compositor with it: greetd then starts the session, or this again.
 std::string startLine(const std::string& program, bool niri) {
-    return program + " greeter 2>" + home + "/state/log; " + (niri ? "niri msg action quit --skip-confirmation" : "hyprctl dispatch \"hl.dsp.exit()\"");
+    return program + " 2>" + home + "/state/log; " + (niri ? "niri msg action quit --skip-confirmation" : "hyprctl dispatch \"hl.dsp.exit()\"");
 }
 
 std::string hyprConfig(const Json& found, const std::string& program) {
@@ -275,7 +275,7 @@ int printConfig() {
     const bool niri = !env("NIRI_SOCKET").empty();
     if (!niri && env("HYPRLAND_INSTANCE_SIGNATURE").empty()) return fail("Run this inside your Hyprland or niri session: the login screen takes the keyboard layout and the monitors from it.");
     const Json found = lookAround(niri);
-    std::string text = niri ? niriConfig(found, "NewShell") : hyprConfig(found, "NewShell");
+    std::string text = niri ? niriConfig(found, "newshell-greeter") : hyprConfig(found, "newshell-greeter");
     text = std::string(niri ? "//" : "--") + " The compositor of NewShell's login screen, as `NewShell greeter config` printed it." + text.substr(text.find('\n'));
     std::fputs(text.c_str(), stdout);
     return EXIT_SUCCESS;
@@ -304,7 +304,7 @@ int setup(const std::string& program, bool sure) {
     folder += "/newshell-greeter-XXXXXX";
     if (!mkdtemp(folder.data())) return fail("No temporary folder could be made.");
     const std::string config = folder + (niri ? "/config.kdl" : "/hyprland.lua");
-    writeAll(config, niri ? niriConfig(found, program) : hyprConfig(found, program));
+    writeAll(config, niri ? niriConfig(found, greeterPath(program)) : hyprConfig(found, greeterPath(program)));
     int status = 0;
     const std::string said = output(niri ? std::vector<std::string>{compositor, "validate", "-c", config} : std::vector<std::string>{compositor, "--verify-config", "--config", config}, &status);
     std::error_code error;
@@ -459,7 +459,7 @@ int install(const std::string& program, const std::string& file) {
 
     fs::create_directories(root("/etc/greetd"), error);
     const std::string config = niri ? niriFile : hyprFile;
-    if (!writeAll(root(config), niri ? niriConfig(found, program) : hyprConfig(found, program))) return fail(config + " could not be written.");
+    if (!writeAll(root(config), niri ? niriConfig(found, greeterPath(program)) : hyprConfig(found, greeterPath(program)))) return fail(config + " could not be written.");
     std::string command = "env HOME=" + home + "/state";
     for (const char* name : {"AQ_DRM_DEVICES", "GBM_BACKEND", "__GLX_VENDOR_LIBRARY_NAME"})
         if (const std::string value = word(found.value("env", Json::object()), name); !value.empty() && value.find_first_of(" ()") == std::string::npos)
@@ -489,26 +489,57 @@ int remove(const std::string& program) {
     return EXIT_SUCCESS;
 }
 
-int show(bool preview) {
-    std::setvbuf(stdout, nullptr, _IOLBF, 0);
-    std::signal(SIGPIPE, SIG_IGN);
-    try {
-        App app(App::AsGreeter{preview});
-        app.greet();
-    } catch (const std::exception& error) {
-        return fail(std::string("NewShell greeter: ") + error.what());
-    }
-    return EXIT_SUCCESS;
+// Becomes that program.
+int become(const std::vector<std::string>& words) {
+    std::error_code error;
+    const std::string program = greeterPath(fs::read_symlink("/proc/self/exe", error).string());
+    std::vector<char*> args = {const_cast<char*>(program.c_str())};
+    for (const std::string& word : words) args.push_back(const_cast<char*>(word.c_str()));
+    args.push_back(nullptr);
+    execv(program.c_str(), args.data());
+    return fail(program + " could not be started: " + std::strerror(errno) + "\nIt belongs to NewShell: install it again.");
+}
+
+// A look at it, set up or not, as it would be now.
+int preview() {
+    Wallpapers wallpapers;
+    std::vector<std::string> monitors;
+    if (const auto wm = WindowManager::connect())
+        for (const auto& output : wm->outputs()) monitors.push_back(output.name);
+    wallpapers.setMonitors(monitors);
+    wallpapers.startFollowing();
+    const Settings& settings = Settings::get();
+    if (palette::Seed seed; wallpapers.takeSeed(seed) && settings.themeFromWallpaper())
+        theme::apply(palette::schemeFor(seed, static_cast<float>(settings.themeColourfulness())));
+    return become({"preview", asText(lookOf(wallpapers, monitors))});
 }
 
 }  // namespace
+
+Look lookOf(Wallpapers& wallpapers, std::vector<std::string> monitors) {
+    Look look;
+    const theme::Scheme scheme = theme::current();
+    look.colours.resize(sizeof scheme / sizeof(float));
+    std::memcpy(look.colours.data(), &scheme, sizeof scheme);
+    monitors.emplace_back();
+    for (const std::string& name : monitors) {
+        const std::string path = wallpapers.current(name);
+        if (path.empty()) continue;
+        // Of a video or a GIF the still picture.
+        std::error_code error;
+        const std::string poster = Animated::kindByName(path) == Animated::Kind::None ? "" : Animated::posterFile(path);
+        look.wallpapers[name] = !poster.empty() && fs::is_regular_file(poster, error) ? poster : path;
+    }
+    return look;
+}
 
 bool isCommand(int argc, char** argv) { return argc > 1 && std::string_view(argv[1]) == "greeter"; }
 
 int run(int argc, char** argv) {
     const std::string_view what = argc > 2 ? argv[2] : "";
-    if (what.empty() && !env("GREETD_SOCK").empty()) return show(false);
-    if (what == "preview") return show(true);
+    // What greetd was told to start before the login screen was a program of its own.
+    if (what.empty() && !env("GREETD_SOCK").empty()) return become({});
+    if (what == "preview") return preview();
     if (what == "config") return printConfig();
     if (onNixos() && (what == "setup" || what == "install" || what == "remove"))
         return fail("On NixOS the login screen is switched on in the system's configuration:\n\n"
@@ -518,6 +549,7 @@ int run(int argc, char** argv) {
         std::string problem;
         const std::string program = ownPath(problem);
         if (!problem.empty()) return fail(problem);
+        if (access(greeterPath(program).c_str(), X_OK) != 0) return fail(greeterPath(program) + " is missing. It belongs to NewShell: install it again.");
         if (what == "setup") return setup(program, argc > 3 && std::string_view(argv[3]) == "--yes");
         if (argc > 3) return install(program, argv[3]);
     }

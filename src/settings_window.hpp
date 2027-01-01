@@ -78,6 +78,7 @@ private:
     xdg_toplevel* toplevel_ = nullptr;
     int nextWidth_ = 0, nextHeight_ = 0;
 
+    App& app_;
     float contentHeight_ = 0, arrangeScale_ = 1, menuHidden_ = 0;  // of the scene, as SettingsScene has them
     bool held_ = false;
     bool swallow_ = false;  // this click only closed a menu

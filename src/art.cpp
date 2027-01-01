@@ -197,11 +197,6 @@ std::vector<unsigned char> fetchPicture(const std::string& url, std::string& pro
     return download(url, never, &problem);
 }
 
-std::uint64_t newImageId() {
-    static std::atomic<std::uint64_t> next = 1;
-    return next++;
-}
-
 ArtLoader::ArtLoader() {
     // Must happen before any thread uses curl.
     if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK)

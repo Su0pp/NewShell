@@ -12,7 +12,7 @@
 #include "target.hpp"
 #include "ui.hpp"
 
-class App;
+class Host;
 class Renderer;
 
 // What everything the shell shows is made of: a surface with its scale, a loop that draws a frame only while
@@ -43,7 +43,7 @@ protected:
         float x, y;
     };
 
-    explicit Window(App& app);
+    explicit Window(Host& host);
 
     // ---- What a window says about itself ----
 
@@ -76,7 +76,7 @@ protected:
     // Whether the pointer is known to be outside all of the scene's panels.
     bool outsidePanels() const;
 
-    App& app_;
+    Host& host_;
     wl_surface* surface_ = nullptr;
     int width_ = 0, height_ = 0;              // logical pixels
     int bufferWidth_ = 0, bufferHeight_ = 0;  // real ones

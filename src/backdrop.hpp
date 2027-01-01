@@ -8,7 +8,7 @@
 #include <string>
 #include <thread>
 
-#include "art.hpp"
+#include "image.hpp"
 
 // Blurred, darkened versions of the wallpaper for the lock screen, made on a worker thread:
 // a big picture takes a moment to decode and the lock must not wait for it.

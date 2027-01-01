@@ -19,7 +19,7 @@ using namespace std::chrono_literals;
 class Lock::Surface : public Window {
 public:
     Surface(Lock& lock, wl_output* output, std::string name)
-        : Window(lock.app_), lock_(lock), output_(output), name_(std::move(name)) {
+        : Window(lock.app_), app_(lock.app_), lock_(lock), output_(output), name_(std::move(name)) {
         static const ext_session_lock_surface_v1_listener listener = {
             .configure =
                 [](void* data, ext_session_lock_surface_v1* lockSurface, std::uint32_t serial, std::uint32_t width, std::uint32_t height) {
@@ -98,6 +98,7 @@ private:
         return path_;
     }
 
+    App& app_;
     Lock& lock_;
     wl_output* output_;
     std::string name_;

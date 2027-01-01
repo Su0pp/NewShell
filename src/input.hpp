@@ -13,13 +13,13 @@
 #include "keys.hpp"
 #include "protocols.hpp"
 
-class App;
+class Host;
 class PointerTarget;
 
 // The seat's pointer: forwards events to the bar under it and sets the cursor.
 class Input {
 public:
-    Input(App& app, wl_seat* seat);
+    Input(Host& host, wl_seat* seat);
     ~Input();
     Input(const Input&) = delete;
     Input& operator=(const Input&) = delete;
@@ -84,7 +84,7 @@ private:
     // Turns the scrolling gathered so far into whole steps.
     void flushScroll();
 
-    App& app_;
+    Host& host_;
     wl_seat* seat_;
     wl_pointer* pointer_ = nullptr;
     wl_keyboard* keyboard_ = nullptr;

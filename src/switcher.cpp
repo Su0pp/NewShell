@@ -36,7 +36,7 @@ std::string sizeText(std::uintmax_t bytes) {
 
 Switcher::Switcher(App& app, wl_output* output, std::string outputName,
                    std::vector<std::string> monitors)
-    : LayerWindow(app, output, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "newshell-wallpapers"), outputName_(std::move(outputName)),
+    : ShellWindow(app, output, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "newshell-wallpapers"), outputName_(std::move(outputName)),
       monitors_(std::move(monitors)) {
     Wallpapers& wallpapers = app_.wallpapers();
     wallpapers.reload();

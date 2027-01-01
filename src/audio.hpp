@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cmath>
 #include <pulse/pulseaudio.h>
 
 #include <chrono>
@@ -72,7 +73,7 @@ struct AudioTarget {
 // something else put above 100% can be lowered but is not raised further.
 float steppedLevel(float level, int percent);
 // A level as the whole percent it is shown as.
-int percentOf(float level);
+inline int percentOf(float level) { return static_cast<int>(std::lround(level * 100)); }
 
 // Volume, mute and default devices through the PulseAudio protocol, which
 // PipeWire serves too. libpulse runs on a thread of its own; everything here is

@@ -15,8 +15,9 @@
 
 #include <glib.h>
 
-#include "app.hpp"
-#include "deskfiles.hpp"
+#include "host.hpp"
+#include "target.hpp"
+#include "uri.hpp"
 
 namespace {
 
@@ -43,7 +44,7 @@ std::vector<std::string> filesIn(const std::string& list) {
 
 }  // namespace
 
-Input::Input(App& app, wl_seat* seat) : app_(app), seat_(seat) {
+Input::Input(Host& host, wl_seat* seat) : host_(host), seat_(seat) {
     static const wl_seat_listener seatListener = {
         .capabilities = onCapabilities,
         .name = [](void*, wl_seat*, const char*) {},
@@ -91,7 +92,7 @@ void Input::releaseKeyboard() {
     keyboard_ = nullptr;
 }
 
-PointerTarget* Input::focusedTarget() const { return focus_ ? app_.targetFor(focus_) : nullptr; }
+PointerTarget* Input::focusedTarget() const { return focus_ ? host_.targetFor(focus_) : nullptr; }
 
 // A hand over things that can be clicked, the normal arrow elsewhere.
 void Input::updateCursor() {
@@ -141,11 +142,11 @@ void Input::onCapabilities(void* data, wl_seat*, std::uint32_t capabilities) {
         static const wl_keyboard_listener keyboardListener = {
             .keymap = onKeymap,
             .enter = [](void* data, wl_keyboard*, std::uint32_t, wl_surface* surface, wl_array*) {
-                static_cast<Input*>(data)->app_.keyboardMoved(surface);
+                static_cast<Input*>(data)->host_.keyboardMoved(surface);
             },
             .leave = [](void* data, wl_keyboard*, std::uint32_t, wl_surface*) {
                 static_cast<Input*>(data)->stopRepeat();
-                static_cast<Input*>(data)->app_.keyboardMoved(nullptr);
+                static_cast<Input*>(data)->host_.keyboardMoved(nullptr);
             },
             .key = onKey,
             .modifiers = onModifiers,
@@ -187,7 +188,7 @@ void Input::onModifiers(void* data, wl_keyboard*, std::uint32_t, std::uint32_t d
     auto& input = *static_cast<Input*>(data);
     if (input.xkbState_)
         xkb_state_update_mask(input.xkbState_, depressed, latched, locked, 0, 0, group);
-    input.app_.modifiersChanged();
+    input.host_.modifiersChanged();
 }
 
 bool Input::capsLock() const {
@@ -283,13 +284,13 @@ void Input::keyPressed(std::uint32_t key, bool pressed) {
     // By the layout, which may have Escape somewhere else (on Caps Lock, say). Codes are 8 higher in xkb.
     const bool escape = xkbState_ ? xkb_state_key_get_one_sym(xkbState_, key + 8) == XKB_KEY_Escape : key == KEY_ESC;
     if (escape) {
-        app_.dismissPopups();
+        host_.dismissPopups();
         return;
     }
     const std::uint32_t keycode = key + 8;  // evdev to xkb
     const std::optional<KeyPress> press = translate(keycode);
     if (!press) return;
-    app_.typed(*press);
+    host_.typed(*press);
     // Held keys repeat; Enter and paste do not.
     const bool repeats = press->kind != KeyPress::Kind::Enter &&
                          press->kind != KeyPress::Kind::Paste && press->kind != KeyPress::Kind::SelectAll &&
@@ -316,7 +317,7 @@ void Input::repeatTick() {
     const auto step = std::chrono::microseconds(1'000'000 / repeatRate_);
     // A late round makes up what it missed, but never more than a few at once.
     for (int fired = 0; fired < 5 && repeating_ && now >= nextRepeat_; ++fired) {
-        if (const std::optional<KeyPress> press = translate(*repeating_ + 8)) app_.typed(*press);
+        if (const std::optional<KeyPress> press = translate(*repeating_ + 8)) host_.typed(*press);
         nextRepeat_ += step;
     }
     if (now >= nextRepeat_) nextRepeat_ = now + step;
@@ -347,7 +348,7 @@ void Input::attachClipboard(wl_data_device_manager* manager) {
         .drop =
             [](void* data, wl_data_device*) {
                 auto& self = *static_cast<Input*>(data);
-                PointerTarget* target = self.dragSurface_ ? self.app_.targetFor(self.dragSurface_) : nullptr;
+                PointerTarget* target = self.dragSurface_ ? self.host_.targetFor(self.dragSurface_) : nullptr;
                 const auto info = self.offers_.find(self.dragOffer_);
                 if (!target || !self.dragTaken_.value_or(false) || info == self.offers_.end()) {
                     self.dragOver();
@@ -428,7 +429,7 @@ std::string Input::receive(wl_data_offer* offer, const char* type, std::size_t l
     if (pipe2(fds, O_CLOEXEC) < 0) return {};
     wl_data_offer_receive(offer, type, fds[1]);
     close(fds[1]);
-    wl_display_flush(app_.display());
+    wl_display_flush(host_.display());
     std::string text;
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(milliseconds);
     for (;;) {
@@ -463,7 +464,7 @@ void Input::dragMoved(float x, float y) {
     dragY_ = y;
     const auto info = offers_.find(dragOffer_);
     if (!dragOffer_ || info == offers_.end()) return;
-    PointerTarget* target = dragSurface_ ? app_.targetFor(dragSurface_) : nullptr;
+    PointerTarget* target = dragSurface_ ? host_.targetFor(dragSurface_) : nullptr;
     const bool internal = dragSource_ != nullptr;
     const bool taken = target && info->second.files && target->dragOver(x, y, internal);
     if (dragTaken_ == taken) return;
@@ -476,7 +477,7 @@ void Input::dragMoved(float x, float y) {
 
 void Input::dragOver() {
     if (dragSurface_)
-        if (PointerTarget* target = app_.targetFor(dragSurface_)) target->dragLeft();
+        if (PointerTarget* target = host_.targetFor(dragSurface_)) target->dragLeft();
     dragSurface_ = nullptr;
     dragTaken_.reset();
     if (dragOffer_ && dragOffer_ != selection_) {
@@ -544,9 +545,9 @@ void Input::onEnter(void* data, wl_pointer* pointer, std::uint32_t serial, wl_su
     input.enterSerial_ = serial;
     input.shape_ = 0;  // the cursor must be set again after every enter
     input.travel_ = 0;
-    if (!input.cursor_ && input.app_.cursorShapeManager()) {
+    if (!input.cursor_ && input.host_.cursorShapeManager()) {
         input.cursor_ =
-            wp_cursor_shape_manager_v1_get_pointer(input.app_.cursorShapeManager(), pointer);
+            wp_cursor_shape_manager_v1_get_pointer(input.host_.cursorShapeManager(), pointer);
     }
     onMotion(data, pointer, 0, x, y);
 }
