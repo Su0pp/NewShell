@@ -15,6 +15,7 @@
 #include <cstring>
 #include <cctype>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <string_view>
 
@@ -23,10 +24,6 @@ extern char** environ;
 namespace sys {
 
 namespace {
-
-std::string plural(long count, const char* word) {
-    return std::to_string(count) + " " + word + (count == 1 ? "" : "s");
-}
 
 // Starts a program without waiting. Returns its pid or -1.
 pid_t start(const std::vector<std::string>& command, bool quiet, const char* logFile = nullptr) {
@@ -86,13 +83,10 @@ std::string uptimeText() {
     if (!(file >> seconds)) return {};
     const long minutes = static_cast<long>(seconds / 60);
     const long days = minutes / 1440, hours = minutes / 60 % 24, rest = minutes % 60;
-    std::string text = "up ";
-    std::vector<std::string> parts;
-    if (days > 0) parts.push_back(plural(days, "day"));
-    if (hours > 0) parts.push_back(plural(hours, "hour"));
-    if (rest > 0 || parts.empty()) parts.push_back(plural(rest, "minute"));
-    for (std::size_t i = 0; i < parts.size(); ++i) text += (i ? ", " : "") + parts[i];
-    return text;
+    // Short enough for its place beside the buttons: the two largest units.
+    if (days > 0) return std::format("up {} d {} h", days, hours);
+    if (hours > 0) return std::format("up {} h {} min", hours, rest);
+    return std::format("up {} min", rest);
 }
 
 void spawn(const std::vector<std::string>& command) {

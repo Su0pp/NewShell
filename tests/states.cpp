@@ -282,10 +282,10 @@ NotificationView note(unsigned id, const std::string& app, int lines, bool butto
 HubState hub() {
     HubState s;
     s.user = "su0pp";
-    s.uptime = "up 4 hours, 59 minutes";
+    s.uptime = "up 14 h 59 min";
     s.audio = &audio(1);
     s.backlight = true;
-    s.brightness = 0.7f;
+    s.brightness = 1;
     s.bluetooth.available = s.bluetooth.powered = true;
     s.wifi.available = s.wifi.enabled = true;
     s.wifi.networks = {{"Home", 90, WifiState::Security::Password, true, true, false}};

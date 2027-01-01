@@ -151,10 +151,10 @@ void HubBuilder::levelRow(float y, bool volume, float alpha, float dx) {
         label(iconRect, glyphBrightness, iconSized(theme::primary, 22), alpha);
     }
     const Control slider{ControlKind::Level, volume ? "out" : "bright"};
-    const Rect area = at(hubMargin + 60, y + 12, hubInner - 60 - 54, 36, dx);
+    const Rect area = at(hubMargin + 60, y + 12, hubInner - 60 - 64, 36, dx);
     b.slider(area, level, muted, slider, theme::primary, theme::surfaceContainerHighest, 16,
              alpha, !volume || output != nullptr);
-    label(at(hubMargin + hubInner - 14 - 40, y, 40, hubRow, dx),
+    label(at(hubMargin + hubInner - 10 - 44, y, 44, hubRow, dx),
           volume && !output ? "--" : percentage(level), text(theme::weightText, theme::onSurface),
           alpha);
 }
@@ -265,9 +265,11 @@ float HubBuilder::playerCard(float y, float alpha, float dx) {
                faded(theme::onSurface, 0.2f));
     const TextStyle small = text(theme::weightText, theme::onSurfaceVariant, theme::textSm);
     label(at(left, row + 20, 70, 16, dx), duration(shown), small, alpha, true);
-    // A box that ends at the bar's end, with the text centred in it.
-    label(at(left + width - 70, row + 20, 70, 16, dx), known ? duration(now.length) : "--:--",
-          small, alpha);
+    // Text cannot be set against a right edge, so its box is as wide as the digits and colons are.
+    const std::string whole = known ? duration(now.length) : "--:--";
+    float wide = 0;
+    for (const char c : whole) wide += c == ':' ? 3.4f : 7.2f;
+    label(at(left + width - wide, row + 20, wide + 4, 16, dx), whole, small, alpha, true);
     row += 36 + 14;
 
     // Shuffle, previous, play or pause, next, repeat.
